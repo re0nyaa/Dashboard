@@ -382,8 +382,8 @@ export function WeatherWidget() {
                 </div>
 
                 {/* 하단: 시간별 예보 */}
-                <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-5 sm:px-8 py-5 sm:py-6 overflow-x-auto no-scrollbar mb-4 sm:mb-6 shrink-0">
-                    <div className="grid grid-cols-8 min-w-[560px] gap-3">
+                <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-3 sm:px-8 py-4 sm:py-6 overflow-x-auto no-scrollbar mb-4 sm:mb-6 shrink-0">
+                    <div className="grid grid-cols-8 gap-1 sm:gap-3">
                         {hourly.slice(0, 8).map(({ dt, temp, pop, iconCode }, idx) => (
                             <div
                                 key={idx}

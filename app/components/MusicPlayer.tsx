@@ -1157,10 +1157,14 @@ export function MusicPlayer() {
             <div className="absolute inset-0 bg-gradient-to-br from-black/45 via-black/35 to-black/65" />
 
             {/* 메인 풀페이지 레이아웃 */}
-            <div className="relative z-10 h-full w-full max-w-[1440px] mx-auto px-6 sm:px-14 lg:px-20 py-14 sm:py-16 flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-0">
-                {/* 상단 디바이스 + 플레이리스트 토글 (상단 좌우 끝 고정 정렬) */}
+            <div
+                className={`relative z-10 h-full w-full max-w-[1440px] mx-auto px-5 sm:px-14 lg:px-20 pt-5 sm:pt-7 pb-12 sm:pb-14 flex flex-col gap-4 sm:gap-6 no-scrollbar ${
+                    showPlaylist ? "overflow-y-auto lg:overflow-hidden" : "overflow-hidden touch-none"
+                }`}
+            >
+                {/* 상단 디바이스 + 플레이리스트 토글 */}
                 <div
-                    className="absolute top-5 sm:top-6 left-6 sm:left-14 lg:left-20 right-6 sm:right-14 lg:right-20 z-20 flex items-center justify-between gap-3"
+                    className="w-full shrink-0 z-20 flex items-center justify-between gap-3"
                     onPointerDown={(e) => e.stopPropagation()}
                 >
                     <div className="flex items-center gap-2.5 text-white/85 min-w-0">
@@ -1185,30 +1189,35 @@ export function MusicPlayer() {
                     </div>
                 </div>
 
+                {/* 본문 영역: Now Playing + 우측 Playlist */}
+                <div className="flex-1 min-h-0 w-full flex flex-col lg:flex-row items-center justify-start lg:justify-center gap-4 sm:gap-6 lg:gap-0">
                 {/* 좌측(또는 중앙): Now Playing */}
                 <div
-                    className={`flex flex-col justify-center min-w-0 w-full flex-1 transition-[max-width] duration-300 ease-out ${
-                        showPlaylist ? "gap-6 max-w-[820px]" : "gap-8 sm:gap-10 max-w-[1240px]"
+                    className={`flex flex-col justify-center min-w-0 w-full transition-[max-width] duration-300 ease-out ${
+                        showPlaylist
+                            ? "shrink-0 lg:flex-1 gap-4 sm:gap-6 max-w-[820px]"
+                            : "flex-1 gap-4 sm:gap-8 max-w-[1240px]"
                     }`}
                 >
                     {/* 앨범 아트 + 곡 정보 + 프로그레스 + 컨트롤 (접기 시 좌우 분할) */}
                     <div
                         className={`grid min-w-0 ${
                             showPlaylist
-                                ? "grid-cols-[auto_1fr] items-center gap-x-6 sm:gap-x-8 gap-y-6"
-                                : "grid-cols-1 md:grid-cols-[auto_1fr] md:grid-rows-[auto_auto_auto] content-center items-center gap-y-5 md:gap-x-10 lg:gap-x-14"
+                                ? "grid-cols-[auto_1fr] items-center gap-x-4 sm:gap-x-8 gap-y-4 sm:gap-y-6"
+                                : "grid-cols-1 md:grid-cols-[auto_1fr] md:grid-rows-[auto_auto_auto] content-center items-center gap-y-3 sm:gap-y-5 md:gap-x-10 lg:gap-x-14"
                         }`}
                     >
                         {currentTrack.coverUrl ? (
                             <motion.img
                                 layout
+                                draggable={false}
                                 transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                                 src={currentTrack.coverUrl}
                                 alt={currentTrack.album}
                                 className={`rounded-3xl object-cover aspect-square shadow-[0_24px_60px_rgba(0,0,0,0.55)] ring-1 ring-white/15 shrink-0 ${
                                     showPlaylist
-                                        ? "col-start-1 row-start-1 w-28 sm:w-44 lg:w-[min(36cqh,208px)]"
-                                        : "mx-auto md:mx-0 md:col-start-1 md:row-start-1 md:row-span-3 w-[min(46cqh,38cqw,420px)]"
+                                        ? "col-start-1 row-start-1 w-20 sm:w-32 lg:w-[min(36cqh,208px)]"
+                                        : "mx-auto md:mx-0 md:col-start-1 md:row-start-1 md:row-span-3 w-[min(30svh,48vw,240px)] md:w-[min(42svh,34vw,380px)]"
                                 }`}
                             />
                         ) : null}
@@ -1440,7 +1449,6 @@ export function MusicPlayer() {
                                     ? "col-span-2 row-start-3 gap-7 sm:gap-10"
                                     : `${currentTrack.coverUrl ? "md:col-start-2" : "md:col-span-2"} md:row-start-3 md:self-start gap-9 sm:gap-12`
                             }`}
-                            onPointerDown={(e) => e.stopPropagation()}
                         >
                             <button
                                 type="button"
@@ -1545,8 +1553,7 @@ export function MusicPlayer() {
                             animate={{ opacity: 1, width: "min(100%, 440px)", marginLeft: 48 }}
                             exit={{ opacity: 0, width: 0, marginLeft: 0 }}
                             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                            className="shrink-0 overflow-hidden h-[300px] lg:h-full lg:max-h-[640px] max-lg:!ml-0 max-lg:!w-full"
-                            onPointerDown={(e) => e.stopPropagation()}
+                            className="flex-1 min-h-[200px] lg:flex-none lg:shrink-0 overflow-hidden lg:h-full lg:max-h-[640px] max-lg:!ml-0 max-lg:!w-full"
                         >
                             <motion.div
                                 initial={{ x: "100%" }}
@@ -1597,9 +1604,6 @@ export function MusicPlayer() {
                                                 onMouseMove={handlePlaylistMouseMove}
                                                 onMouseUp={handlePlaylistMouseUpOrLeave}
                                                 onMouseLeave={handlePlaylistMouseUpOrLeave}
-                                                onTouchStart={(e) => e.stopPropagation()}
-                                                onTouchMove={(e) => e.stopPropagation()}
-                                                onPointerDown={(e) => e.stopPropagation()}
                                                 className="flex-1 overflow-y-auto no-scrollbar space-y-3 pb-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
                                                 style={{
                                                     touchAction: "pan-y",
@@ -1748,13 +1752,6 @@ export function MusicPlayer() {
                                                             onMouseUp={handlePlaylistMouseUpOrLeave}
                                                             onMouseLeave={
                                                                 handlePlaylistMouseUpOrLeave
-                                                            }
-                                                            onTouchStart={(e) =>
-                                                                e.stopPropagation()
-                                                            }
-                                                            onTouchMove={(e) => e.stopPropagation()}
-                                                            onPointerDown={(e) =>
-                                                                e.stopPropagation()
                                                             }
                                                             className="flex-1 overflow-y-auto no-scrollbar space-y-2 pr-1 pb-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
                                                             style={{
@@ -1912,6 +1909,7 @@ export function MusicPlayer() {
                         </motion.div>
                     )}
                 </AnimatePresence>
+                </div>
             </div>
         </div>
     )
