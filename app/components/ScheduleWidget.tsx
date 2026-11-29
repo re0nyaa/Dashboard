@@ -346,16 +346,20 @@ export function ScheduleWidget() {
 
                 {/* 우측 일정 리스트 */}
                 <div
-                    className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 no-scrollbar touch-pan-y select-none overscroll-x-none flex flex-col justify-center"
+                    className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 no-scrollbar touch-pan-y select-none overscroll-x-none flex flex-col"
                     data-disable-widget-swipe="true"
                     style={{
                         WebkitOverflowScrolling: "touch",
                         touchAction: "pan-y",
+                        maskImage:
+                            "linear-gradient(to bottom, transparent 0px, black 24px, black calc(100% - 24px), transparent 100%)",
+                        WebkitMaskImage:
+                            "linear-gradient(to bottom, transparent 0px, black 24px, black calc(100% - 24px), transparent 100%)",
                     }}
                 >
                     {upcoming.length === 0 ? (
                         <div
-                            className={`w-full rounded-3xl py-16 px-8 text-center backdrop-blur-md ${
+                            className={`w-full my-auto rounded-3xl py-16 px-8 text-center backdrop-blur-md ${
                                 isLight
                                     ? "bg-white/55 ring-1 ring-black/8 shadow-[0_12px_40px_rgba(0,0,0,0.06)]"
                                     : "bg-white/[0.04] ring-1 ring-white/10"
@@ -370,7 +374,7 @@ export function ScheduleWidget() {
                             </div>
                         </div>
                     ) : (
-                        <div className="flex flex-col gap-3.5 sm:gap-4 my-auto">
+                        <div className="flex flex-col gap-3.5 sm:gap-4 my-auto py-6">
                             {upcoming.map((e, idx) => {
                                 const editable = e.source === "google" && Boolean(e.id)
                                 return (
@@ -443,8 +447,8 @@ export function ScheduleWidget() {
                             transition={{ duration: 0.18 }}
                             onClick={() => !submitting && setModal(null)}
                             data-disable-widget-swipe="true"
-                            className={`absolute inset-0 z-30 backdrop-blur-[2px] ${
-                                isLight ? "bg-black/15" : "bg-black/25"
+                            className={`absolute inset-0 z-40 backdrop-blur-sm ${
+                                isLight ? "bg-black/25" : "bg-black/50"
                             }`}
                         />
                         <motion.aside
@@ -453,10 +457,10 @@ export function ScheduleWidget() {
                             exit={{ x: "100%" }}
                             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                             data-disable-widget-swipe="true"
-                            className={`absolute top-0 right-0 bottom-0 z-40 w-[340px] max-w-[90%] shadow-2xl flex flex-col p-5 backdrop-blur-2xl ${
+                            className={`absolute top-0 right-0 bottom-0 z-50 w-[340px] max-w-[90%] shadow-2xl flex flex-col p-5 ${
                                 isLight
-                                    ? "bg-white/55 border-l border-black/10 text-zinc-900"
-                                    : "bg-black/30 border-l border-white/15 text-white"
+                                    ? "bg-white border-l border-black/10 text-zinc-900"
+                                    : "bg-neutral-950 border-l border-white/15 text-white"
                             }`}
                         >
                             <div
