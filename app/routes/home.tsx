@@ -453,7 +453,10 @@ export default function Home() {
     return (
         <div
             className="w-screen h-[100svh] text-white overflow-hidden relative flex flex-col items-center justify-center select-none"
-            style={{ touchAction: editMode ? "auto" : "none", background: clockBgCss }}
+            style={{
+                touchAction: editMode ? "auto" : !settingsOpen && safePage > 0 ? "pan-y" : "none",
+                background: clockBgCss,
+            }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerEnd}
@@ -478,7 +481,7 @@ export default function Home() {
             />
 
             {/* 메인 단일 페이지 스테이지 */}
-            <div className="w-full h-full flex items-center justify-center">
+            <div className="w-full h-full min-h-0 overflow-hidden flex items-center justify-center">
                 <AnimatePresence mode="wait" custom={direction}>
                     <motion.div
                         key={pageKey}
@@ -492,7 +495,7 @@ export default function Home() {
                         animate="center"
                         exit="exit"
                         transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                        className="w-full h-full flex items-center justify-center"
+                        className="w-full h-full min-h-0 overflow-hidden flex items-center justify-center"
                     >
                         {safePage === 0 ? (
                             <div
@@ -505,7 +508,7 @@ export default function Home() {
                                 <DateDisplay />
                             </div>
                         ) : currentWidget ? (
-                            <div className="w-full h-full">{currentWidget.render()}</div>
+                            <div className="w-full h-full min-h-0 overflow-hidden">{currentWidget.render()}</div>
                         ) : null}
                     </motion.div>
                 </AnimatePresence>

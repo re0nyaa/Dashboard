@@ -5,6 +5,7 @@ export type WeatherCardForecastItem = {
     maxTemp: number
     iconCodeAM: string
     iconCodePM: string
+    pop?: number
 }
 
 export type WeatherCardHourlyItem = {
@@ -12,6 +13,58 @@ export type WeatherCardHourlyItem = {
     temp: number
     pop: number
     iconCode: string
+}
+
+export type WeatherAirQuality = {
+    stationName?: string
+    pm10?: number
+    pm10Grade?: string
+    pm25?: number
+    pm25Grade?: string
+}
+
+export type WeatherPollen = {
+    oak?: string
+    pine?: string
+    weeds?: string
+}
+
+export type WeatherUvIndex = {
+    value?: number
+    grade: string
+}
+
+export type WeatherAstronomy = {
+    sunrise?: string
+    sunset?: string
+    moonrise?: string
+    moonset?: string
+    moonPhase: number
+    moonPhaseName: string
+    moonIllumination: number
+}
+
+export type WeatherActivityIndex = {
+    label: string
+    grade: "좋음" | "보통" | "나쁨"
+    description: string
+}
+
+export type WeatherDetails = {
+    humidity?: number
+    windSpeed?: number
+    windDirection?: number
+    windDirectionText?: string
+    dewPoint?: number
+    pressure?: number
+    visibility?: number
+    yesterday?: { minTemp: number; maxTemp: number }
+    airQuality?: WeatherAirQuality
+    uv?: WeatherUvIndex
+    pollen?: WeatherPollen
+    astronomy?: WeatherAstronomy
+    activity?: WeatherActivityIndex
+    summary?: string
 }
 
 export type WeatherCardData = {
@@ -25,6 +78,7 @@ export type WeatherCardData = {
     hourly?: WeatherCardHourlyItem[]
     iconCode: string
     lastUpdated: string
+    details?: WeatherDetails
 }
 
 export type LocationPreference =

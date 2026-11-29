@@ -1139,7 +1139,7 @@ export function CalendarWidget() {
                         onPointerCancel={() => {
                             calSwipeStartRef.current = null
                         }}
-                        className={`w-full h-full max-h-[640px] rounded-[32px] p-5 sm:p-8 flex flex-col overflow-hidden backdrop-blur-md ${
+                        className={`w-full h-full max-h-[640px] rounded-[32px] p-5 sm:p-8 flex flex-col overflow-hidden backdrop-blur-md touch-none ${
                             isLight
                                 ? "bg-white/55 ring-1 ring-black/8 shadow-[0_12px_40px_rgba(0,0,0,0.06)]"
                                 : "bg-white/[0.05] ring-1 ring-white/10"
@@ -1333,8 +1333,8 @@ export function CalendarWidget() {
                                 setForm(null)
                             }}
                             data-disable-widget-swipe="true"
-                            className={`absolute inset-0 z-30 backdrop-blur-[2px] ${
-                                isLight ? "bg-black/15" : "bg-black/25"
+                            className={`absolute inset-0 z-40 backdrop-blur-sm ${
+                                isLight ? "bg-black/25" : "bg-black/50"
                             }`}
                         />
                         <motion.aside
@@ -1343,10 +1343,10 @@ export function CalendarWidget() {
                             exit={{ x: "100%" }}
                             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                             data-disable-widget-swipe="true"
-                            className={`absolute top-0 right-0 bottom-0 z-40 w-[340px] max-w-[90%] shadow-2xl flex flex-col p-5 backdrop-blur-2xl ${
+                            className={`absolute top-0 right-0 bottom-0 z-50 w-[340px] max-w-[90%] shadow-2xl flex flex-col p-5 ${
                                 isLight
-                                    ? "bg-white/55 border-l border-black/10 text-zinc-900"
-                                    : "bg-black/30 border-l border-white/15 text-white"
+                                    ? "bg-white border-l border-black/10 text-zinc-900"
+                                    : "bg-neutral-950 border-l border-white/15 text-white"
                             }`}
                         >
                             {/* 사이드바 헤더 */}

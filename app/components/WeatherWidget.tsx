@@ -25,6 +25,15 @@ export function WeatherWidget() {
     const [data, setData] = useState<WeatherCardData | null>(null)
     const [showDetail, setShowDetail] = useState(false)
 
+    const containerRef = useRef<HTMLDivElement | null>(null)
+    const detailRef = useRef<HTMLDivElement | null>(null)
+    const dragScrollRef = useRef<{
+        active: boolean
+        startY: number
+        startX: number
+        startScrollTop: number
+        axisLocked: "none" | "y" | "x"
+    } | null>(null)
     const isCancelledRef = useRef(false)
     const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
     const [isRefreshing, setIsRefreshing] = useState(false)
@@ -158,8 +167,9 @@ export function WeatherWidget() {
     const minTemp = data?.minTemp ?? temperature
     const maxTemp = data?.maxTemp ?? temperature
     const feelsLike = data?.feelsLike ?? temperature
-    const forecast = (data?.forecast ?? []).slice(0, 4)
+    const forecastAll = (data?.forecast ?? []).slice(0, 7)
     const hourly = data?.hourly ?? []
+    const details = data?.details
 
     const gradientMap: Record<string, [string, string]> = {
         맑음: ["#538FFF", "#C7DBFF"],
@@ -191,102 +201,188 @@ export function WeatherWidget() {
     const formatTime = (d: Date) =>
         d.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "numeric" })
 
+    const formatAmPm = (hhmm?: string) => {
+        if (!hhmm || !hhmm.includes(":")) return "-"
+        const [hStr, mStr] = hhmm.split(":")
+        const h = Number(hStr)
+        if (!Number.isFinite(h)) return hhmm
+        const prefix = h < 12 ? "오전" : "오후"
+        const h12 = h % 12 === 0 ? 12 : h % 12
+        return `${prefix} ${h12}:${mStr}`
+    }
+
+    const gradeBarColor = (grade?: string) => {
+        switch (grade) {
+            case "좋음":
+            case "낮음":
+            case "없음":
+                return "#38BDF8"
+            case "보통":
+                return "#4ADE80"
+            case "높음":
+            case "나쁨":
+                return "#FB923C"
+            case "매우 높음":
+            case "매우 나쁨":
+            case "위험":
+                return "#F87171"
+            default:
+                return "#94A3B8"
+        }
+    }
+
+    const pm10Pct = Math.min(100, Math.max(6, ((details?.airQuality?.pm10 ?? 0) / 150) * 100))
+    const pm25Pct = Math.min(100, Math.max(6, ((details?.airQuality?.pm25 ?? 0) / 75) * 100))
+    const uvPct = Math.min(100, Math.max(4, ((details?.uv?.value ?? 0) / 11) * 100))
+    const humidityPct = Math.min(100, Math.max(0, details?.humidity ?? 0))
+    const pressurePct = Math.min(100, Math.max(0, (((details?.pressure ?? 1013) - 960) / 100) * 100))
+
+    const toggleDetailScroll = (e: React.MouseEvent) => {
+        e.stopPropagation()
+        if (!showDetail) {
+            setShowDetail(true)
+            detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+        } else {
+            setShowDetail(false)
+            containerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+        }
+    }
+
+    const handleDragStart: React.PointerEventHandler<HTMLDivElement> = (e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return
+        const target = e.target as HTMLElement | null
+        if (target?.closest("button, a, input, select, textarea")) return
+        const el = containerRef.current
+        if (!el) return
+        dragScrollRef.current = {
+            active: true,
+            startY: e.clientY,
+            startX: e.clientX,
+            startScrollTop: el.scrollTop,
+            axisLocked: "none",
+        }
+    }
+
+    const handleDragMove: React.PointerEventHandler<HTMLDivElement> = (e) => {
+        const drag = dragScrollRef.current
+        const el = containerRef.current
+        if (!drag || !drag.active || !el) return
+        if (e.pointerType === "mouse" && e.buttons === 0) {
+            dragScrollRef.current = null
+            return
+        }
+
+        const dx = e.clientX - drag.startX
+        const dy = e.clientY - drag.startY
+
+        if (drag.axisLocked === "none") {
+            if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+                drag.axisLocked = "y"
+            } else if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+                drag.axisLocked = "x"
+                drag.active = false
+                return
+            } else {
+                return
+            }
+        }
+
+        if (drag.axisLocked === "y") {
+            el.scrollTop = drag.startScrollTop - dy
+        }
+    }
+
+    const handleDragEnd = () => {
+        dragScrollRef.current = null
+    }
+
     return (
         <div
-            className="relative w-full h-full overflow-hidden select-none"
+            ref={containerRef}
+            onPointerDown={handleDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            onScroll={(e) => {
+                const top = e.currentTarget.scrollTop
+                if (top > 120 && !showDetail) setShowDetail(true)
+                else if (top <= 120 && showDetail) setShowDetail(false)
+            }}
+            className="relative w-full h-full overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain no-scrollbar select-none"
             style={{
                 background: `linear-gradient(135deg, ${finalFrom}, ${finalTo})`,
+                WebkitOverflowScrolling: "touch",
             }}
         >
-            <div className="relative h-full w-full max-w-[1440px] mx-auto px-6 sm:px-14 lg:px-20 py-14 sm:py-16 flex flex-col justify-between gap-6">
-                {/* 상단: 위치 & 업데이트 */}
+            {/* 1화면: 심플 히어로 뷰 (현재 날씨 + 요약 + 시간별 예보) */}
+            <div className="relative min-h-full w-full max-w-[1440px] mx-auto px-6 sm:px-14 lg:px-20 py-14 sm:py-16 flex flex-col justify-between gap-6">
+                {/* 상단: 위치 & 상세/업데이트 */}
                 <div className="flex items-center justify-between text-white/85">
                     <div className="flex items-center gap-2 text-base sm:text-xl font-bold">
                         <FaLocationDot className="w-4 h-4 sm:w-5 sm:h-5" />
                         <span>{location}</span>
                     </div>
-                    <button
-                        type="button"
-                        className="flex items-center gap-2 text-xs sm:text-sm font-medium bg-black/15 hover:bg-black/25 backdrop-blur-md px-3.5 py-1.5 rounded-full transition-colors cursor-pointer"
-                        onClick={async (e) => {
-                            e.stopPropagation()
-                            setIsRefreshing(true)
-                            try {
-                                await load(true)
-                            } catch (err) {
-                                console.error(err)
-                            } finally {
-                                setTimeout(() => setIsRefreshing(false), 700)
-                            }
-                        }}
-                    >
-                        <span>{lastUpdated ? formatTime(lastUpdated) : "업데이트 없음"}</span>
-                        <FaRedoAlt
-                            className={`w-3 h-3 ${isRefreshing ? "animate-[spin_700ms_linear]" : ""}`}
-                        />
-                    </button>
+                    <div className="flex items-center gap-2">
+                        {details && (
+                            <button
+                                type="button"
+                                onClick={toggleDetailScroll}
+                                className="text-xs sm:text-sm font-medium bg-black/15 hover:bg-black/25 backdrop-blur-md px-3.5 py-1.5 rounded-full transition-colors cursor-pointer"
+                            >
+                                {showDetail ? "요약 ↑" : "상세 ↓"}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="flex items-center gap-2 text-xs sm:text-sm font-medium bg-black/15 hover:bg-black/25 backdrop-blur-md px-3.5 py-1.5 rounded-full transition-colors cursor-pointer"
+                            onClick={async (e) => {
+                                e.stopPropagation()
+                                setIsRefreshing(true)
+                                try {
+                                    await load(true)
+                                } catch (err) {
+                                    console.error(err)
+                                } finally {
+                                    setTimeout(() => setIsRefreshing(false), 700)
+                                }
+                            }}
+                        >
+                            <span>{lastUpdated ? formatTime(lastUpdated) : "업데이트 없음"}</span>
+                            <FaRedoAlt
+                                className={`w-3 h-3 ${isRefreshing ? "animate-[spin_700ms_linear]" : ""}`}
+                            />
+                        </button>
+                    </div>
                 </div>
 
-                {/* 중단: 현재 날씨 + 주간 예보 */}
-                <div className="my-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
-                    {/* 좌측: 현재 기온 및 상태 */}
-                    <div className="lg:col-span-6 flex flex-col">
-                        <div className="flex items-center justify-between lg:justify-start gap-6">
-                            <div className="text-white text-[clamp(4.5rem,10vw,9rem)] font-black leading-none tracking-tight">
-                                {temperature}°
-                            </div>
-                            <div className="-mt-4 sm:-mt-6 animate-[float-slow_5s_ease-in-out_infinite] shrink-0">
-                                <LargeWeatherIcon iconCode={data?.iconCode} />
-                            </div>
+                {/* 중단: 현재 기온·상태·최고/최저·체감·요약 */}
+                <div className="my-auto flex flex-col items-start">
+                    <div className="flex items-center gap-6 sm:gap-10">
+                        <div className="text-white text-[clamp(5.5rem,12vw,10rem)] font-black leading-none tracking-tight">
+                            {temperature}°
                         </div>
-                        <div className="mt-2 text-white/95 text-[clamp(1.5rem,3vw,2.75rem)] font-extrabold leading-tight">
-                            {condition}
-                        </div>
-                        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-white/85 text-sm sm:text-lg font-semibold">
-                            <span>
-                                최고 {maxTemp}° · 최저 {minTemp}°
-                            </span>
-                            <span>체감 {feelsLike}°</span>
+                        <div className="-mt-4 sm:-mt-6 animate-[float-slow_5s_ease-in-out_infinite] shrink-0">
+                            <LargeWeatherIcon iconCode={data?.iconCode} />
                         </div>
                     </div>
-
-                    {/* 우측: 주간 예보 글래스 카드 */}
-                    <div className="lg:col-span-6 rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-6 sm:px-8 py-4 sm:py-5">
-                        {forecast.length === 0 ? (
-                            <div className="text-white/80 text-base sm:text-lg font-semibold py-8 text-center">
-                                날씨 정보를 불러오고 있어요...
-                            </div>
-                        ) : (
-                            <div className="divide-y divide-white/15">
-                                {forecast.map((f, idx) => (
-                                    <div
-                                        key={`${f.date}-${idx}`}
-                                        className="grid grid-cols-[76px_1fr_104px] sm:grid-cols-[96px_1fr_132px] items-center py-2.5 sm:py-3.5"
-                                    >
-                                        <div className="text-white text-lg sm:text-2xl font-bold">
-                                            {f.weekday}
-                                        </div>
-                                        <div className="flex items-center justify-center gap-2">
-                                            <div className="w-12 flex items-center justify-center">
-                                                <SmallWeatherIcon iconCode={f.iconCodeAM} />
-                                            </div>
-                                            <div className="w-12 flex items-center justify-center">
-                                                <SmallWeatherIcon iconCode={f.iconCodePM} />
-                                            </div>
-                                        </div>
-                                        <div className="text-right text-white text-lg sm:text-2xl font-bold tabular-nums whitespace-nowrap">
-                                            <span>{f.maxTemp}°</span>
-                                            <span className="text-white/55 ml-2">{f.minTemp}°</span>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                    <div className="mt-2 text-white/95 text-[clamp(1.75rem,3.5vw,3rem)] font-extrabold leading-tight">
+                        {condition}
                     </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-white/85 text-base sm:text-xl font-semibold">
+                        <span>
+                            최고 {maxTemp}° · 최저 {minTemp}°
+                        </span>
+                        <span>체감 {feelsLike}°</span>
+                    </div>
+                    {details?.summary && (
+                        <p className="mt-3 text-white/80 text-sm sm:text-base font-medium">
+                            {details.summary}
+                        </p>
+                    )}
                 </div>
 
                 {/* 하단: 시간별 예보 */}
-                <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-5 sm:px-8 py-5 sm:py-6 overflow-x-auto no-scrollbar mb-6 sm:mb-8 shrink-0">
+                <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-5 sm:px-8 py-5 sm:py-6 overflow-x-auto no-scrollbar mb-4 sm:mb-6 shrink-0">
                     <div className="grid grid-cols-8 min-w-[560px] gap-3">
                         {hourly.slice(0, 8).map(({ dt, temp, pop, iconCode }, idx) => (
                             <div
@@ -310,7 +406,388 @@ export function WeatherWidget() {
                     </div>
                 </div>
             </div>
+
+            {/* 2화면 (스크롤 상세 정보): 주간예보 · 대기질 · 활동/꽃가루 · 상세 지표 6종 · 일출/일몰 · 달 위상 */}
+            {details && (
+                <div
+                    ref={detailRef}
+                    className="w-full max-w-[1440px] mx-auto px-6 sm:px-14 lg:px-20 pb-16 pt-6 flex flex-col gap-5 text-white"
+                >
+                    {/* 주간 상세 예보 (어제 + 최대 7일 + 강수확률) */}
+                    {forecastAll.length > 0 && (
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 px-6 sm:px-8 py-5">
+                            <div className="flex items-center justify-between mb-3">
+                                <span className="text-sm font-bold text-white/75">주간 예보</span>
+                            </div>
+                            <div className="divide-y divide-white/15">
+                                {details.yesterday && (
+                                    <div className="grid grid-cols-[80px_56px_1fr_110px] items-center py-2 text-white/60 text-sm sm:text-base font-semibold">
+                                        <div>어제</div>
+                                        <div />
+                                        <div />
+                                        <div className="text-right tabular-nums whitespace-nowrap">
+                                            <span>{details.yesterday.maxTemp}°</span>
+                                            <span className="ml-2">{details.yesterday.minTemp}°</span>
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="grid grid-cols-[80px_56px_1fr_110px] items-center py-2">
+                                    <div className="text-white text-base sm:text-lg font-bold">오늘</div>
+                                    <div className="text-sky-200/85 text-xs sm:text-sm font-semibold tabular-nums">
+                                        {hourly[0] ? `${Math.round(hourly[0].pop * 100)}%` : ""}
+                                    </div>
+                                    <div className="flex items-center justify-center gap-2">
+                                        <div className="w-10 flex items-center justify-center">
+                                            <OWIcon icon={data?.iconCode ?? "01d"} size={36} />
+                                        </div>
+                                        <div className="w-10 flex items-center justify-center">
+                                            <OWIcon icon={data?.iconCode ?? "01d"} size={36} />
+                                        </div>
+                                    </div>
+                                    <div className="text-right text-white text-base sm:text-lg font-bold tabular-nums whitespace-nowrap">
+                                        <span>{maxTemp}°</span>
+                                        <span className="text-white/55 ml-2">{minTemp}°</span>
+                                    </div>
+                                </div>
+                                {forecastAll.map((f, idx) => (
+                                    <div
+                                        key={`detail-${f.date}-${idx}`}
+                                        className="grid grid-cols-[80px_56px_1fr_110px] items-center py-2"
+                                    >
+                                        <div className="text-white text-base sm:text-lg font-bold">
+                                            {f.weekday}
+                                        </div>
+                                        <div className="text-sky-200/85 text-xs sm:text-sm font-semibold tabular-nums">
+                                            {f.pop !== undefined ? `${f.pop}%` : ""}
+                                        </div>
+                                        <div className="flex items-center justify-center gap-2">
+                                            <div className="w-10 flex items-center justify-center">
+                                                <OWIcon icon={f.iconCodeAM} size={36} />
+                                            </div>
+                                            <div className="w-10 flex items-center justify-center">
+                                                <OWIcon icon={f.iconCodePM} size={36} />
+                                            </div>
+                                        </div>
+                                        <div className="text-right text-white text-base sm:text-lg font-bold tabular-nums whitespace-nowrap">
+                                            <span>{f.maxTemp}°</span>
+                                            <span className="text-white/55 ml-2">{f.minTemp}°</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    {/* 대기질 + 활동/꽃가루 */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                        {/* 미세먼지 / 초미세먼지 */}
+                        <div className="lg:col-span-6 rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex flex-col justify-between gap-4">
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm font-bold text-white/75">대기질</span>
+                                {details.airQuality?.stationName && (
+                                    <span className="text-xs text-white/60">
+                                        {details.airQuality.stationName} 측정소
+                                    </span>
+                                )}
+                            </div>
+                            <div className="space-y-4">
+                                <div>
+                                    <div className="flex items-baseline justify-between mb-1.5">
+                                        <span className="text-xs sm:text-sm text-white/75">미세먼지 (PM10)</span>
+                                        <span className="text-base sm:text-lg font-bold">
+                                            {details.airQuality?.pm10Grade ?? "정보 없음"}
+                                            {details.airQuality?.pm10 !== undefined && (
+                                                <span className="text-sm font-medium text-white/75 ml-1.5">
+                                                    {details.airQuality.pm10} µg/m³
+                                                </span>
+                                            )}
+                                        </span>
+                                    </div>
+                                    <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full transition-all"
+                                            style={{
+                                                width: `${details.airQuality?.pm10 !== undefined ? pm10Pct : 0}%`,
+                                                backgroundColor: gradeBarColor(details.airQuality?.pm10Grade),
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                                <div>
+                                    <div className="flex items-baseline justify-between mb-1.5">
+                                        <span className="text-xs sm:text-sm text-white/75">초미세먼지 (PM2.5)</span>
+                                        <span className="text-base sm:text-lg font-bold">
+                                            {details.airQuality?.pm25Grade ?? "정보 없음"}
+                                            {details.airQuality?.pm25 !== undefined && (
+                                                <span className="text-sm font-medium text-white/75 ml-1.5">
+                                                    {details.airQuality.pm25} µg/m³
+                                                </span>
+                                            )}
+                                        </span>
+                                    </div>
+                                    <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full transition-all"
+                                            style={{
+                                                width: `${details.airQuality?.pm25 !== undefined ? pm25Pct : 0}%`,
+                                                backgroundColor: gradeBarColor(details.airQuality?.pm25Grade),
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 꽃가루 지수 & 활동 지수 */}
+                        <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-5">
+                            {/* 꽃가루 */}
+                            <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex flex-col justify-between gap-4">
+                                <span className="text-sm font-bold text-white/75">꽃가루 지수</span>
+                                <div className="grid grid-cols-3 gap-2 text-center my-auto">
+                                    {[
+                                        { label: "참나무", value: details.pollen?.oak ?? "없음" },
+                                        { label: "소나무", value: details.pollen?.pine ?? "없음" },
+                                        { label: "잡초류", value: details.pollen?.weeds ?? "없음" },
+                                    ].map((item) => (
+                                        <div
+                                            key={item.label}
+                                            className="rounded-2xl bg-white/5 py-3 px-2 flex flex-col items-center gap-1"
+                                        >
+                                            <span className="text-xs text-white/70">{item.label}</span>
+                                            <span
+                                                className="text-sm sm:text-base font-bold"
+                                                style={{ color: gradeBarColor(item.value) }}
+                                            >
+                                                {item.value}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* 야외활동 지수 */}
+                            <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex flex-col justify-between gap-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-sm font-bold text-white/75">
+                                        {details.activity?.label ?? "야외활동"} 지수
+                                    </span>
+                                    <span
+                                        className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-black/25"
+                                        style={{ color: gradeBarColor(details.activity?.grade) }}
+                                    >
+                                        {details.activity?.grade ?? "보통"}
+                                    </span>
+                                </div>
+                                <div className="text-2xl font-extrabold">
+                                    {details.activity?.grade ?? "보통"}
+                                </div>
+                                <p className="text-xs sm:text-sm text-white/80 leading-relaxed">
+                                    {details.activity?.description ?? "야외 활동 전 기온과 바람을 확인하세요."}
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 상세 기상 지표 6종 (자외선 · 습도 · 바람 · 이슬점 · 기압 · 가시거리) */}
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+                        {/* 자외선 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-3">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">자외선 지수</span>
+                            <div>
+                                <div className="text-2xl font-extrabold">
+                                    {details.uv?.grade ?? "낮음"}
+                                </div>
+                                {details.uv?.value !== undefined && (
+                                    <div className="text-xs text-white/70 mt-0.5">지수 {details.uv.value}</div>
+                                )}
+                            </div>
+                            <div className="relative h-2 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500">
+                                <div
+                                    className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow ring-2 ring-black/30"
+                                    style={{ left: `calc(${uvPct}% - 6px)` }}
+                                />
+                            </div>
+                        </div>
+
+                        {/* 습도 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-3">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">습도</span>
+                            <div className="text-2xl font-extrabold tabular-nums">
+                                {details.humidity !== undefined ? `${details.humidity}%` : "-"}
+                            </div>
+                            <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                                <div
+                                    className="h-full rounded-full bg-sky-300"
+                                    style={{ width: `${humidityPct}%` }}
+                                />
+                            </div>
+                        </div>
+
+                        {/* 바람 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">바람</span>
+                            <div className="flex items-center justify-between gap-2">
+                                <div>
+                                    <div className="text-2xl font-extrabold tabular-nums">
+                                        {details.windSpeed !== undefined ? `${details.windSpeed}` : "-"}
+                                        <span className="text-xs font-semibold text-white/75 ml-1">m/s</span>
+                                    </div>
+                                    <div className="text-xs text-white/70 mt-0.5">
+                                        {details.windDirectionText ? `${details.windDirectionText}풍` : ""}
+                                    </div>
+                                </div>
+                                <div className="w-11 h-11 rounded-full ring-1 ring-white/25 flex items-center justify-center shrink-0">
+                                    <svg
+                                        width="24"
+                                        height="24"
+                                        viewBox="0 0 24 24"
+                                        style={{
+                                            transform: `rotate(${(details.windDirection ?? 0) + 180}deg)`,
+                                        }}
+                                    >
+                                        <path
+                                            d="M12 3L16 19L12 15.5L8 19L12 3Z"
+                                            fill="currentColor"
+                                            className="text-sky-200"
+                                        />
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 이슬점 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-3">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">이슬점</span>
+                            <div className="text-2xl font-extrabold tabular-nums">
+                                {details.dewPoint !== undefined ? `${details.dewPoint}°` : "-"}
+                            </div>
+                            <div className="text-xs text-white/65">
+                                {details.dewPoint !== undefined && details.dewPoint <= 5
+                                    ? "건조한 대기"
+                                    : details.dewPoint !== undefined && details.dewPoint >= 20
+                                      ? "후텁지근함"
+                                      : "쾌적한 수준"}
+                            </div>
+                        </div>
+
+                        {/* 기압 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">기압</span>
+                            <div className="text-2xl font-extrabold tabular-nums">
+                                {details.pressure !== undefined ? details.pressure : "-"}
+                                <span className="text-xs font-semibold text-white/75 ml-1">hPa</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                                <div
+                                    className="h-full rounded-full bg-indigo-200"
+                                    style={{ width: `${details.pressure !== undefined ? pressurePct : 0}%` }}
+                                />
+                            </div>
+                        </div>
+
+                        {/* 가시거리 */}
+                        <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-5 flex flex-col justify-between gap-3">
+                            <span className="text-xs sm:text-sm font-bold text-white/75">가시거리</span>
+                            <div className="text-2xl font-extrabold tabular-nums">
+                                {details.visibility !== undefined ? `${details.visibility}` : "-"}
+                                <span className="text-xs font-semibold text-white/75 ml-1">km</span>
+                            </div>
+                            <div className="text-xs text-white/65">
+                                {details.visibility !== undefined
+                                    ? details.visibility >= 15
+                                        ? "매우 양호"
+                                        : details.visibility >= 5
+                                          ? "양호"
+                                          : "시정 주의"
+                                    : "관측 정보 없음"}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 천문: 일출/일몰 & 달 위상/월출·월몰 */}
+                    {details.astronomy && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                            {/* 일출 / 일몰 */}
+                            <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex flex-col justify-between gap-4">
+                                <span className="text-sm font-bold text-white/75">일출 · 일몰</span>
+                                <svg viewBox="0 0 240 70" className="w-full h-16 overflow-visible">
+                                    <line
+                                        x1="10"
+                                        y1="56"
+                                        x2="230"
+                                        y2="56"
+                                        stroke="rgba(255,255,255,0.2)"
+                                        strokeWidth="1.5"
+                                    />
+                                    <path
+                                        d="M 24 56 Q 120 -12 216 56"
+                                        fill="none"
+                                        stroke="#FCD34D"
+                                        strokeWidth="2.5"
+                                        strokeLinecap="round"
+                                    />
+                                    <circle cx="24" cy="56" r="4" fill="#FDE68A" />
+                                    <circle cx="216" cy="56" r="4" fill="#FB923C" />
+                                </svg>
+                                <div className="flex items-center justify-between text-sm sm:text-base font-bold">
+                                    <div>
+                                        <div className="text-xs text-white/65 font-medium">일출</div>
+                                        <div>{formatAmPm(details.astronomy.sunrise)}</div>
+                                    </div>
+                                    <div className="text-right">
+                                        <div className="text-xs text-white/65 font-medium">일몰</div>
+                                        <div>{formatAmPm(details.astronomy.sunset)}</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 달 위상 & 월출/월몰 */}
+                            <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex items-center justify-between gap-6">
+                                <div className="flex items-center gap-4">
+                                    <MoonPhaseIcon phase={details.astronomy.moonPhase} />
+                                    <div>
+                                        <div className="text-xs text-white/65 font-medium">달 위상</div>
+                                        <div className="text-lg sm:text-xl font-extrabold">
+                                            {details.astronomy.moonPhaseName}
+                                        </div>
+                                        <div className="text-xs text-white/70 mt-0.5">
+                                            조도 {details.astronomy.moonIllumination}%
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="text-right space-y-2 text-sm sm:text-base font-bold">
+                                    <div>
+                                        <div className="text-xs text-white/65 font-medium">월출</div>
+                                        <div>{formatAmPm(details.astronomy.moonrise)}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-xs text-white/65 font-medium">월몰</div>
+                                        <div>{formatAmPm(details.astronomy.moonset)}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
+    )
+}
+
+function MoonPhaseIcon({ phase }: { phase: number }) {
+    const r = 24
+    const cx = 28
+    const cy = 28
+    const isWaxing = phase <= 0.5
+    const rx = Math.abs(Math.cos(phase * Math.PI * 2)) * r
+    const sweepOuter = isWaxing ? 1 : 0
+    const sweepInner = (phase < 0.25 || (phase >= 0.5 && phase < 0.75)) ? (isWaxing ? 0 : 1) : (isWaxing ? 1 : 0)
+    const d = `M ${cx} ${cy - r} A ${r} ${r} 0 0 ${sweepOuter} ${cx} ${cy + r} A ${rx} ${r} 0 0 ${sweepInner} ${cx} ${cy - r} Z`
+
+    return (
+        <svg width="56" height="56" viewBox="0 0 56 56" className="shrink-0">
+            <circle cx={cx} cy={cy} r={r} fill="rgba(15,23,42,0.55)" stroke="rgba(255,255,255,0.2)" />
+            <path d={d} fill="#E2E8F0" />
+        </svg>
     )
 }
 
