@@ -1422,79 +1422,120 @@ export function CalendarWidget() {
                             </div>
 
                             {/* 사이드바 본문 */}
-                            {form ? (
-                                <GoogleEventForm
-                                    form={form}
-                                    setForm={setForm}
-                                    calendars={calendars}
-                                    writableCalendars={writableCalendars}
-                                    submitting={submitting}
-                                    onSubmit={handleSaveForm}
-                                    onDelete={handleDeleteForm}
-                                    isLight={isLight}
-                                />
-                            ) : (
-                                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pt-3 flex flex-col gap-2">
-                                    {selectedDayEvents.length === 0 ? (
-                                        <div
-                                            className={`my-auto text-center text-xs py-8 ${
-                                                isLight ? "text-zinc-400" : "text-white/45"
-                                            }`}
+                            <div className="relative flex-1 min-h-0 overflow-hidden">
+                                <AnimatePresence initial={false} custom={Boolean(form)}>
+                                    {form ? (
+                                        <motion.div
+                                            key="form"
+                                            custom={true}
+                                            variants={{
+                                                enter: { opacity: 0, x: 28 },
+                                                center: { opacity: 1, x: 0 },
+                                                exit: { opacity: 0, x: 28 },
+                                            }}
+                                            initial="enter"
+                                            animate="center"
+                                            exit="exit"
+                                            transition={{
+                                                duration: 0.22,
+                                                ease: [0.22, 1, 0.36, 1],
+                                            }}
+                                            className="absolute inset-0 flex flex-col"
                                         >
-                                            등록된 일정이 없습니다.
-                                        </div>
+                                            <GoogleEventForm
+                                                form={form}
+                                                setForm={setForm}
+                                                calendars={calendars}
+                                                writableCalendars={writableCalendars}
+                                                submitting={submitting}
+                                                onSubmit={handleSaveForm}
+                                                onDelete={handleDeleteForm}
+                                                isLight={isLight}
+                                            />
+                                        </motion.div>
                                     ) : (
-                                        selectedDayEvents.map((ev, i) => (
-                                            <button
-                                                key={`${ev.id ?? ev.start}-${i}`}
-                                                type="button"
-                                                onClick={() => openEditForm(ev)}
-                                                className={`w-full text-left rounded-2xl p-3 transition cursor-pointer flex items-start gap-2.5 ${
-                                                    isLight
-                                                        ? "bg-black/[0.03] hover:bg-black/[0.06] ring-1 ring-black/8"
-                                                        : "bg-white/[0.06] hover:bg-white/[0.11] ring-1 ring-white/10"
-                                                }`}
-                                            >
-                                                <span
-                                                    className="w-1.5 h-8 rounded-full shrink-0 mt-0.5"
-                                                    style={{
-                                                        backgroundColor: ev.color || "#6E8BFF",
-                                                    }}
-                                                />
-                                                <div className="min-w-0 flex-1">
-                                                    <div
-                                                        className={`text-sm font-bold truncate ${
-                                                            isLight ? "text-zinc-900" : "text-white"
-                                                        }`}
-                                                    >
-                                                        {ev.title}
-                                                    </div>
-                                                    <div
-                                                        className={`text-xs mt-0.5 ${
-                                                            isLight
-                                                                ? "text-zinc-500"
-                                                                : "text-white/55"
-                                                        }`}
-                                                    >
-                                                        {formatEventTimeText(ev)}
-                                                    </div>
-                                                    {ev.location ? (
-                                                        <div
-                                                            className={`text-[11px] truncate mt-0.5 ${
-                                                                isLight
-                                                                    ? "text-zinc-400"
-                                                                    : "text-white/40"
-                                                            }`}
-                                                        >
-                                                            {ev.location}
-                                                        </div>
-                                                    ) : null}
+                                        <motion.div
+                                            key="list"
+                                            custom={false}
+                                            variants={{
+                                                enter: { opacity: 0, x: -28 },
+                                                center: { opacity: 1, x: 0 },
+                                                exit: { opacity: 0, x: -28 },
+                                            }}
+                                            initial="enter"
+                                            animate="center"
+                                            exit="exit"
+                                            transition={{
+                                                duration: 0.22,
+                                                ease: [0.22, 1, 0.36, 1],
+                                            }}
+                                            className="absolute inset-0 overflow-y-auto no-scrollbar pt-3 flex flex-col gap-2"
+                                        >
+                                            {selectedDayEvents.length === 0 ? (
+                                                <div
+                                                    className={`my-auto text-center text-xs py-8 ${
+                                                        isLight ? "text-zinc-400" : "text-white/45"
+                                                    }`}
+                                                >
+                                                    등록된 일정이 없습니다.
                                                 </div>
-                                            </button>
-                                        ))
+                                            ) : (
+                                                selectedDayEvents.map((ev, i) => (
+                                                    <button
+                                                        key={`${ev.id ?? ev.start}-${i}`}
+                                                        type="button"
+                                                        onClick={() => openEditForm(ev)}
+                                                        className={`w-full text-left rounded-2xl p-3 transition cursor-pointer flex items-start gap-2.5 ${
+                                                            isLight
+                                                                ? "bg-black/[0.03] hover:bg-black/[0.06] ring-1 ring-black/8"
+                                                                : "bg-white/[0.06] hover:bg-white/[0.11] ring-1 ring-white/10"
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            className="w-1.5 h-8 rounded-full shrink-0 mt-0.5"
+                                                            style={{
+                                                                backgroundColor:
+                                                                    ev.color || "#6E8BFF",
+                                                            }}
+                                                        />
+                                                        <div className="min-w-0 flex-1">
+                                                            <div
+                                                                className={`text-sm font-bold truncate ${
+                                                                    isLight
+                                                                        ? "text-zinc-900"
+                                                                        : "text-white"
+                                                                }`}
+                                                            >
+                                                                {ev.title}
+                                                            </div>
+                                                            <div
+                                                                className={`text-xs mt-0.5 ${
+                                                                    isLight
+                                                                        ? "text-zinc-500"
+                                                                        : "text-white/55"
+                                                                }`}
+                                                            >
+                                                                {formatEventTimeText(ev)}
+                                                            </div>
+                                                            {ev.location ? (
+                                                                <div
+                                                                    className={`text-[11px] truncate mt-0.5 ${
+                                                                        isLight
+                                                                            ? "text-zinc-400"
+                                                                            : "text-white/40"
+                                                                    }`}
+                                                                >
+                                                                    {ev.location}
+                                                                </div>
+                                                            ) : null}
+                                                        </div>
+                                                    </button>
+                                                ))
+                                            )}
+                                        </motion.div>
                                     )}
-                                </div>
-                            )}
+                                </AnimatePresence>
+                            </div>
                         </motion.aside>
                     </>
                 ) : null}
