@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react"
+import { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import {
     checkSavedTrack,
     getPlayerState,
@@ -381,10 +381,35 @@ function MarqueeText({ text, className = "" }: { text: string; className?: strin
 
             offsetRef.current = next
             innerEl.style.transform = `translateX(${-next.toFixed(2)}px)`
+            const wrap = wrapRef.current
+            if (wrap) {
+                const leftEdge = next > 2 ? "transparent 0px, black 20px" : "black 0px"
+                const rightEdge =
+                    next < maxOffset - 2
+                        ? "black calc(100% - 28px), transparent 100%"
+                        : "black 100%"
+                const mask = `linear-gradient(to right, ${leftEdge}, ${rightEdge})`
+                wrap.style.maskImage = mask
+                wrap.style.webkitMaskImage = mask
+            }
             raf = requestAnimationFrame(tick)
         }
+        const initWrap = wrapRef.current
+        if (initWrap) {
+            const initMask =
+                "linear-gradient(to right, black 0px, black calc(100% - 28px), transparent 100%)"
+            initWrap.style.maskImage = initMask
+            initWrap.style.webkitMaskImage = initMask
+        }
         raf = requestAnimationFrame(tick)
-        return () => cancelAnimationFrame(raf)
+        return () => {
+            cancelAnimationFrame(raf)
+            const cleanupWrap = wrapRef.current
+            if (cleanupWrap) {
+                cleanupWrap.style.maskImage = ""
+                cleanupWrap.style.webkitMaskImage = ""
+            }
+        }
     }, [marqueeOn, text])
 
     return (
@@ -428,9 +453,14 @@ export function MusicPlayer() {
     const [recentTrack, setRecentTrack] = useState<Track | null>(
         () => loadSpotifyPlayerCache().recentTrack
     )
-    const [accentColor, setAccentColor] = useState<string>(
-        () => loadSpotifyPlayerCache().accentColor
-    )
+    const [accentColor, setAccentColor] = useState<string>(() => {
+        const c = loadSpotifyPlayerCache()
+        if (c.currentTrack?.id) {
+            const mem = dominantColorCache.get(c.currentTrack.id)
+            if (mem) return mem
+        }
+        return c.accentColor
+    })
     // 시간 보정
     const [progressBaseMs, setProgressBaseMs] = useState(
         () => loadSpotifyPlayerCache().progressBaseMs
@@ -453,7 +483,48 @@ export function MusicPlayer() {
         return Boolean(c.currentTrack?.id && c.savedTrackId === c.currentTrack.id && c.isSaved)
     })
     const [heartBurstId, setHeartBurstId] = useState(0)
-    const [playlistTab, setPlaylistTab] = useState<"playlist" | "library">("playlist")
+    const [playlistTab, setPlaylistTab] = useState<"playlist" | "lyrics" | "library">(() => {
+        if (typeof window === "undefined") return "playlist"
+        try {
+            const saved = localStorage.getItem("dashboard.music.tab.v1")
+            if (saved === "lyrics" || saved === "playlist" || saved === "library") return saved
+        } catch {
+            // ignore
+        }
+        return "playlist"
+    })
+    useEffect(() => {
+        try {
+            localStorage.setItem("dashboard.music.tab.v1", playlistTab)
+        } catch {
+            // ignore
+        }
+    }, [playlistTab])
+    const [lyricsData, setLyricsData] = useState<LyricsPayload | null>(null)
+    const [lyricsLoading, setLyricsLoading] = useState(false)
+    const [lyricsTranslateOn, setLyricsTranslateOn] = useState<boolean>(() =>
+        getLyricsTranslateEnabled()
+    )
+    const [translatedLines, setTranslatedLines] = useState<string[] | null>(null)
+    const [lyricsTranslating, setLyricsTranslating] = useState(false)
+    const [lyricsTranslateFailed, setLyricsTranslateFailed] = useState(false)
+    const [lyricsTranslateNonce, setLyricsTranslateNonce] = useState(0)
+    const [lyricsFade, setLyricsFade] = useState({ top: false, bottom: false })
+    const [lyricsUserScrolled, setLyricsUserScrolled] = useState(false)
+    const lyricsScrollRef = useRef<HTMLDivElement | null>(null)
+    const lyricItemRefs = useRef<Array<HTMLButtonElement | null>>([])
+    const lyricsScrollRafRef = useRef<number>(0)
+    const activeLyricIndexRef = useRef<number>(-1)
+
+    const updateLyricsFade = useCallback(() => {
+        const el = lyricsScrollRef.current
+        if (!el) return
+        const top = el.scrollTop > 4
+        const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4
+        setLyricsFade((prev) =>
+            prev.top === top && prev.bottom === bottom ? prev : { top, bottom }
+        )
+    }, [])
     const [libraryFilter, setLibraryFilter] = useState<"all" | LibraryItemType>("all")
     const [libraryItems, setLibraryItems] = useState<SpotifyLibraryItem[]>([])
     const [libraryNeedsRelogin, setLibraryNeedsRelogin] = useState(false)
@@ -779,22 +850,23 @@ export function MusicPlayer() {
             saveSpotifyPlayerCache({ progressBaseMs: nextBase, progressSyncAt: now })
         }
     }
-    const dominantColorCacheRef = useRef<Map<string, string>>(new Map())
     useEffect(() => {
         if (!currentTrack?.id || !currentTrack.coverUrl) return
         const trackId = currentTrack.id
         const coverUrl = currentTrack.coverUrl
-        const cached = dominantColorCacheRef.current.get(trackId)
+        const cached = dominantColorCache.get(trackId)
         if (cached) {
             setAccentColor(cached)
+            saveSpotifyPlayerCache({ accentColor: cached })
             return
         }
         let alive = true
         ;(async () => {
             const color = await extractDominantColor(coverUrl)
             if (!alive || !color) return
-            dominantColorCacheRef.current.set(trackId, color)
+            dominantColorCache.set(trackId, color)
             setAccentColor(color)
+            saveSpotifyPlayerCache({ accentColor: color })
         })()
         return () => {
             alive = false
@@ -1047,6 +1119,230 @@ export function MusicPlayer() {
         setProgressSyncAt(Date.now())
         return pos
     }
+    useEffect(() => {
+        setLyricsUserScrolled(false)
+        if (!currentTrack?.id || !currentTrack.title) {
+            setLyricsData(null)
+            return
+        }
+        let cancelled = false
+        setLyricsLoading(true)
+        fetchSyncedLyrics(
+            currentTrack.title,
+            currentTrack.artist,
+            currentTrack.album,
+            currentTrack.duration
+        )
+            .then((res) => {
+                if (!cancelled) setLyricsData(res)
+            })
+            .catch(() => {
+                if (!cancelled) setLyricsData({ synced: [], plain: null })
+            })
+            .finally(() => {
+                if (!cancelled) setLyricsLoading(false)
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.duration])
+
+    useEffect(() => {
+        const onChange = () => setLyricsTranslateOn(getLyricsTranslateEnabled())
+        window.addEventListener("dashboard:lyrics-translate-changed", onChange)
+        window.addEventListener("storage", onChange)
+        return () => {
+            window.removeEventListener("dashboard:lyrics-translate-changed", onChange)
+            window.removeEventListener("storage", onChange)
+        }
+    }, [])
+
+    useEffect(() => {
+        if (!lyricsTranslateOn || !lyricsData || !currentTrack?.id) {
+            setTranslatedLines(null)
+            setLyricsTranslating(false)
+            setLyricsTranslateFailed(false)
+            return
+        }
+        const sourceLines =
+            lyricsData.synced.length > 0
+                ? lyricsData.synced.map((l) => l.text)
+                : (lyricsData.plain ?? [])
+        if (sourceLines.length === 0) {
+            setTranslatedLines(null)
+            setLyricsTranslateFailed(false)
+            return
+        }
+        const trackKey = `${currentTrack.id}::${lyricsData.synced.length > 0 ? "s" : "p"}::${sourceLines.length}`
+        const cached = lyricsTranslationCache.get(trackKey)
+        if (cached) {
+            setTranslatedLines(cached)
+            setLyricsTranslating(false)
+            setLyricsTranslateFailed(false)
+            return
+        }
+
+        let cancelled = false
+        setTranslatedLines(null)
+        setLyricsTranslating(true)
+        setLyricsTranslateFailed(false)
+        fetch("/api/lyrics-translate", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                trackKey,
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                lines: sourceLines,
+            }),
+        })
+            .then(async (res) => {
+                if (!res.ok) return null
+                const json = (await res.json()) as { translations?: string[] }
+                return Array.isArray(json.translations) ? json.translations : null
+            })
+            .then((result) => {
+                if (cancelled) return
+                if (result) {
+                    lyricsTranslationCache.set(trackKey, result)
+                    setTranslatedLines(result)
+                    setLyricsTranslateFailed(false)
+                } else {
+                    setLyricsTranslateFailed(true)
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setLyricsTranslateFailed(true)
+            })
+            .finally(() => {
+                if (!cancelled) setLyricsTranslating(false)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [
+        lyricsTranslateOn,
+        lyricsData,
+        currentTrack?.id,
+        currentTrack?.title,
+        currentTrack?.artist,
+        lyricsTranslateNonce,
+    ])
+
+    const activeLyricIndex = useMemo(() => {
+        const lines = lyricsData?.synced
+        if (!lines || lines.length === 0) return -1
+        const pos = displayProgressMs + 250
+        let idx = -1
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].timeMs <= pos) idx = i
+            else break
+        }
+        return idx
+    }, [lyricsData, displayProgressMs])
+
+    activeLyricIndexRef.current = activeLyricIndex
+
+    const cancelLyricsScrollAnim = useCallback(() => {
+        if (lyricsScrollRafRef.current) {
+            cancelAnimationFrame(lyricsScrollRafRef.current)
+            lyricsScrollRafRef.current = 0
+        }
+    }, [])
+
+    const scrollLyricsToCenter = useCallback(
+        (idx: number, instant = false) => {
+            const container = lyricsScrollRef.current
+            const el = idx >= 0 ? lyricItemRefs.current[idx] : null
+            if (!container || !el) return
+
+            cancelLyricsScrollAnim()
+
+            const startTop = container.scrollTop
+            const maxTop = Math.max(0, container.scrollHeight - container.clientHeight)
+            const targetTop = Math.min(
+                maxTop,
+                Math.max(0, el.offsetTop + el.offsetHeight / 2 - container.clientHeight / 2)
+            )
+            const diff = targetTop - startTop
+            if (Math.abs(diff) < 1) return
+
+            if (instant) {
+                container.scrollTop = targetTop
+                updateLyricsFade()
+                return
+            }
+
+            // 거리에 따라 460~680ms 사이로 자연스럽게 보간 (Quartic ease-out)
+            const duration = Math.min(680, Math.max(460, Math.abs(diff) * 0.55))
+            const startTime = performance.now()
+            const step = (now: number) => {
+                const t = Math.min(1, (now - startTime) / duration)
+                const eased = 1 - Math.pow(1 - t, 4)
+                container.scrollTop = startTop + diff * eased
+                if (t < 1) {
+                    lyricsScrollRafRef.current = requestAnimationFrame(step)
+                } else {
+                    lyricsScrollRafRef.current = 0
+                    updateLyricsFade()
+                }
+            }
+            lyricsScrollRafRef.current = requestAnimationFrame(step)
+        },
+        [cancelLyricsScrollAnim, updateLyricsFade]
+    )
+
+    // 가사 줄 전환 / 싱크 복귀 시 부드럽게 중앙으로 이동
+    useEffect(() => {
+        if (!showPlaylist || playlistTab !== "lyrics" || activeLyricIndex < 0 || lyricsUserScrolled)
+            return
+        if (lyricsScrollRef.current && lyricItemRefs.current[activeLyricIndex]) {
+            const raf = requestAnimationFrame(() => {
+                scrollLyricsToCenter(activeLyricIndex, false)
+            })
+            return () => cancelAnimationFrame(raf)
+        }
+        // AnimatePresence mode="wait" 전환 직후 마운트 대기
+        const timer = window.setTimeout(() => {
+            scrollLyricsToCenter(activeLyricIndex, true)
+            updateLyricsFade()
+        }, 220)
+        return () => window.clearTimeout(timer)
+    }, [
+        activeLyricIndex,
+        playlistTab,
+        showPlaylist,
+        lyricsUserScrolled,
+        scrollLyricsToCenter,
+        updateLyricsFade,
+    ])
+
+    // 곡 변경 후 가사 최초 로딩 완료 시에만 즉시 위치 맞춤
+    useEffect(() => {
+        if (!showPlaylist || playlistTab !== "lyrics" || lyricsLoading) return
+        const raf = requestAnimationFrame(() => {
+            if (activeLyricIndexRef.current >= 0) {
+                scrollLyricsToCenter(activeLyricIndexRef.current, true)
+            }
+            updateLyricsFade()
+        })
+        return () => cancelAnimationFrame(raf)
+    }, [lyricsData, lyricsLoading, playlistTab, showPlaylist, scrollLyricsToCenter, updateLyricsFade])
+
+    // 번역 가사 렌더링으로 줄 높이가 바뀐 뒤 현재 가사 위치 재정렬
+    useEffect(() => {
+        if (!showPlaylist || playlistTab !== "lyrics" || !translatedLines || lyricsUserScrolled)
+            return
+        const raf = requestAnimationFrame(() => {
+            if (activeLyricIndexRef.current >= 0) {
+                scrollLyricsToCenter(activeLyricIndexRef.current, false)
+            }
+            updateLyricsFade()
+        })
+        return () => cancelAnimationFrame(raf)
+    }, [translatedLines, playlistTab, showPlaylist, lyricsUserScrolled, scrollLyricsToCenter, updateLyricsFade])
+
     const handleSeekCommit = async (posMs: number) => {
         if (!accessToken) return
         const ok = await seekToPosition(accessToken, posMs)
@@ -1182,9 +1478,9 @@ export function MusicPlayer() {
                                     ? "bg-white text-neutral-950 ring-white"
                                     : "bg-white/10 hover:bg-white/15 text-white/80 hover:text-white ring-white/15"
                             }`}
-                            aria-label={showPlaylist ? "재생목록 접기" : "재생목록 열기"}
+                            aria-label={showPlaylist ? "패널 접기" : "패널 열기"}
                         >
-                            <span>재생목록</span>
+                            <span>{showPlaylist ? "접기" : "더보기"}</span>
                         </button>
                     </div>
                 </div>
@@ -1574,22 +1870,252 @@ export function MusicPlayer() {
                                         >
                                             {playlistTab === "playlist"
                                                 ? "재생목록"
-                                                : "내 라이브러리"}
+                                                : playlistTab === "lyrics"
+                                                  ? "가사"
+                                                  : "내 라이브러리"}
                                         </div>
                                         <div
                                             className="text-xs font-medium truncate mt-0.5"
                                             style={{ color: applyOpacity(textColor, 0.7).rgba }}
                                         >
-                                            {playlistTab === "playlist"
-                                                ? `Next : ${nextSongLabel}`
-                                                : `${filteredLibraryItems.length}개 항목`}
+                                            {playlistTab === "playlist" ? (
+                                                `Next : ${nextSongLabel}`
+                                            ) : playlistTab === "lyrics" ? (
+                                                <>
+                                                    <span>
+                                                        {lyricsData &&
+                                                        lyricsData.synced.length === 0 &&
+                                                        lyricsData.plain &&
+                                                        lyricsData.plain.length > 0
+                                                            ? `가사제공: LRCLIB · 동기화 미지원${lyricsTranslating ? " · 번역 중..." : ""}`
+                                                            : `가사제공: LRCLIB${lyricsTranslating ? " · 번역 중..." : ""}`}
+                                                    </span>
+                                                    {lyricsTranslateFailed && !lyricsTranslating ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setLyricsTranslateNonce((n) => n + 1)
+                                                            }
+                                                            className="ml-1.5 underline underline-offset-2 cursor-pointer"
+                                                        >
+                                                            번역 실패(재시도)
+                                                        </button>
+                                                    ) : null}
+                                                </>
+                                            ) : (
+                                                `${filteredLibraryItems.length}개 항목`
+                                            )}
                                         </div>
                                     </div>
                                 </div>
 
                                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                                     <AnimatePresence mode="wait" initial={false}>
-                                        {playlistTab === "playlist" ? (
+                                        {playlistTab === "lyrics" ? (
+                                            <motion.div
+                                                key="tab-lyrics"
+                                                initial={{ opacity: 0, y: 10 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                exit={{ opacity: 0, y: -10 }}
+                                                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                                onAnimationComplete={() => {
+                                                    if (!lyricsUserScrolled) {
+                                                        scrollLyricsToCenter(activeLyricIndex, false)
+                                                    }
+                                                    updateLyricsFade()
+                                                }}
+                                                className="relative flex-1 min-h-0 h-full flex flex-col"
+                                            >
+                                                <div
+                                                    ref={lyricsScrollRef}
+                                                    onWheel={() => {
+                                                        if (lyricsData && lyricsData.synced.length > 0) {
+                                                            cancelLyricsScrollAnim()
+                                                            setLyricsUserScrolled(true)
+                                                        }
+                                                    }}
+                                                    onTouchMove={() => {
+                                                        if (lyricsData && lyricsData.synced.length > 0) {
+                                                            cancelLyricsScrollAnim()
+                                                            setLyricsUserScrolled(true)
+                                                        }
+                                                    }}
+                                                    onScroll={updateLyricsFade}
+                                                    className="relative flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 touch-pan-y select-none text-left"
+                                                    style={{
+                                                        touchAction: "pan-y",
+                                                        overscrollBehavior: "contain",
+                                                        WebkitOverflowScrolling: "touch",
+                                                        maskImage: `linear-gradient(to bottom, ${lyricsFade.top ? "transparent 0px, black 40px" : "black 0px"}, ${lyricsFade.bottom ? "black calc(100% - 40px), transparent 100%" : "black 100%"})`,
+                                                        WebkitMaskImage: `linear-gradient(to bottom, ${lyricsFade.top ? "transparent 0px, black 40px" : "black 0px"}, ${lyricsFade.bottom ? "black calc(100% - 40px), transparent 100%" : "black 100%"})`,
+                                                    }}
+                                                >
+                                                    {lyricsLoading ? (
+                                                        <div
+                                                            className="py-12 text-center text-sm font-medium"
+                                                            style={{ color: applyOpacity(textColor, 0.65).rgba }}
+                                                        >
+                                                            가사를 불러오는 중...
+                                                        </div>
+                                                    ) : lyricsData && lyricsData.synced.length > 0 ? (
+                                                        <>
+                                                            <div className="h-1/2 shrink-0 pointer-events-none" />
+                                                            <div className="space-y-4">
+                                                                {lyricsData.synced.map((line, idx) => {
+                                                                    const isActive = idx === activeLyricIndex
+                                                                    const isPast =
+                                                                        activeLyricIndex >= 0 && idx < activeLyricIndex
+                                                                    const distance =
+                                                                        activeLyricIndex >= 0
+                                                                            ? Math.abs(idx - activeLyricIndex)
+                                                                            : 1
+                                                                    const blurPx =
+                                                                        isActive || lyricsUserScrolled
+                                                                            ? 0
+                                                                            : Math.min(2, Math.max(0, (distance - 1) * 0.6))
+                                                                    return (
+                                                                        <motion.button
+                                                                            key={`${line.timeMs}-${idx}`}
+                                                                            ref={(node) => {
+                                                                                lyricItemRefs.current[idx] = node
+                                                                            }}
+                                                                            type="button"
+                                                                            animate={{
+                                                                                scale: isActive ? 1.04 : 0.96,
+                                                                                opacity: isActive
+                                                                                    ? 1
+                                                                                    : lyricsUserScrolled
+                                                                                      ? 0.78
+                                                                                      : isPast
+                                                                                        ? 0.35
+                                                                                        : 0.58,
+                                                                                y: isActive ? 0 : isPast ? -2 : 2,
+                                                                            }}
+                                                                            transition={{
+                                                                                type: "spring",
+                                                                                stiffness: 220,
+                                                                                damping: 28,
+                                                                                mass: 0.9,
+                                                                            }}
+                                                                            onClick={() => {
+                                                                                setLyricsUserScrolled(false)
+                                                                                setDisplayProgressMs(line.timeMs)
+                                                                                setProgressBaseMs(line.timeMs)
+                                                                                setProgressSyncAt(Date.now())
+                                                                                void handleSeekCommit(line.timeMs)
+                                                                            }}
+                                                                            className={`w-full text-left rounded-xl px-2 py-1 cursor-pointer block origin-left ${
+                                                                                isActive
+                                                                                    ? "text-lg sm:text-xl font-extrabold"
+                                                                                    : "text-sm sm:text-base font-semibold hover:!opacity-95"
+                                                                            }`}
+                                                                            style={{
+                                                                                color: textColor,
+                                                                                filter:
+                                                                                    blurPx > 0
+                                                                                        ? `blur(${blurPx}px)`
+                                                                                        : "none",
+                                                                                transition:
+                                                                                    "filter 380ms cubic-bezier(0.22, 1, 0.36, 1)",
+                                                                            }}
+                                                                        >
+                                                                            <span className="block">
+                                                                                {line.text || "♪"}
+                                                                            </span>
+                                                                            {lyricsTranslateOn &&
+                                                                            translatedLines?.[idx] ? (
+                                                                                <span className="block text-[0.72em] font-medium opacity-75 mt-0.5 leading-snug">
+                                                                                    {translatedLines[idx]}
+                                                                                </span>
+                                                                            ) : null}
+                                                                        </motion.button>
+                                                                    )
+                                                                })}
+                                                            </div>
+                                                            <div className="h-1/2 shrink-0 pointer-events-none" />
+                                                        </>
+                                                    ) : lyricsData?.plain && lyricsData.plain.length > 0 ? (
+                                                        <div className="space-y-2.5 py-2">
+                                                            <div
+                                                                className="mb-3 rounded-xl px-3 py-2 text-xs font-semibold"
+                                                                style={{
+                                                                    backgroundColor: applyOpacity(
+                                                                        textColor,
+                                                                        0.1
+                                                                    ).rgba,
+                                                                    color: applyOpacity(textColor, 0.78).rgba,
+                                                                }}
+                                                            >
+                                                                이 곡은 아직 가사가 동기화되지 않았어요.
+                                                            </div>
+                                                            {lyricsData.plain.map((line, idx) => (
+                                                                <p
+                                                                    key={idx}
+                                                                    className="text-sm sm:text-base font-semibold leading-relaxed"
+                                                                    style={{
+                                                                        color: applyOpacity(textColor, 0.82).rgba,
+                                                                    }}
+                                                                >
+                                                                    <span className="block">
+                                                                        {line || "\u00A0"}
+                                                                    </span>
+                                                                    {lyricsTranslateOn &&
+                                                                    translatedLines?.[idx] ? (
+                                                                        <span
+                                                                            className="block text-xs sm:text-sm font-medium mt-0.5 leading-snug"
+                                                                            style={{
+                                                                                color: applyOpacity(
+                                                                                    textColor,
+                                                                                    0.62
+                                                                                ).rgba,
+                                                                            }}
+                                                                        >
+                                                                            {translatedLines[idx]}
+                                                                        </span>
+                                                                    ) : null}
+                                                                </p>
+                                                            ))}
+                                                        </div>
+                                                    ) : (
+                                                        <div
+                                                            className="py-12 text-center text-sm font-medium"
+                                                            style={{ color: applyOpacity(textColor, 0.6).rgba }}
+                                                        >
+                                                            이 곡의 가사를 찾지 못했어요.
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+                                                    <AnimatePresence>
+                                                        {lyricsUserScrolled &&
+                                                        lyricsData &&
+                                                        lyricsData.synced.length > 0 ? (
+                                                            <motion.button
+                                                                type="button"
+                                                                initial={{ opacity: 0, y: 10, scale: 0.94 }}
+                                                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                                exit={{ opacity: 0, y: 10, scale: 0.94 }}
+                                                                transition={{ duration: 0.18 }}
+                                                                onClick={() => {
+                                                                    setLyricsUserScrolled(false)
+                                                                    scrollLyricsToCenter(activeLyricIndex, false)
+                                                                }}
+                                                                className="pointer-events-auto px-4 py-1.5 rounded-full text-xs font-bold shadow-lg backdrop-blur-xl transition-transform active:scale-95 cursor-pointer"
+                                                                style={{
+                                                                    backgroundColor: applyOpacity(
+                                                                        textColor,
+                                                                        0.18
+                                                                    ).rgba,
+                                                                    color: textColor,
+                                                                }}
+                                                            >
+                                                                싱크
+                                                            </motion.button>
+                                                        ) : null}
+                                                    </AnimatePresence>
+                                                </div>
+                                            </motion.div>
+                                        ) : playlistTab === "playlist" ? (
                                             <motion.div
                                                 key="tab-playlist"
                                                 initial={{ opacity: 0, x: -16 }}
@@ -1857,15 +2383,16 @@ export function MusicPlayer() {
                                     </AnimatePresence>
                                 </div>
 
-                                {/* 하단 탭 바: 1. 재생목록 / 2. 라이브러리 */}
+                                {/* 하단 탭 바: 1. 가사 / 2. 재생목록 / 3. 라이브러리 */}
                                 <div
-                                    className="mt-3 shrink-0 grid grid-cols-2 gap-1 p-1 rounded-2xl"
+                                    className="mt-3 shrink-0 grid grid-cols-3 gap-1 p-1 rounded-2xl"
                                     style={{
                                         backgroundColor: applyOpacity(textColor, 0.1).rgba,
                                     }}
                                 >
                                     {(
                                         [
+                                            { id: "lyrics", label: "가사" },
                                             { id: "playlist", label: "재생목록" },
                                             { id: "library", label: "라이브러리" },
                                         ] as const
@@ -1914,6 +2441,145 @@ export function MusicPlayer() {
         </div>
     )
 }
+const LYRICS_TRANSLATE_KEY = "dashboard.lyrics.translate.v1"
+
+export function getLyricsTranslateEnabled(): boolean {
+    if (typeof window === "undefined") return false
+    try {
+        return localStorage.getItem(LYRICS_TRANSLATE_KEY) === "true"
+    } catch {
+        return false
+    }
+}
+
+export function setLyricsTranslateEnabled(enabled: boolean): void {
+    if (typeof window === "undefined") return
+    try {
+        localStorage.setItem(LYRICS_TRANSLATE_KEY, enabled ? "true" : "false")
+        window.dispatchEvent(new Event("dashboard:lyrics-translate-changed"))
+    } catch {
+        // ignore
+    }
+}
+
+type LyricLine = { timeMs: number; text: string }
+type LyricsPayload = { synced: LyricLine[]; plain: string[] | null }
+
+const lyricsCache = new Map<string, LyricsPayload>()
+const lyricsTranslationCache = new Map<string, string[]>()
+const dominantColorCache = new Map<string, string>()
+
+function parseLrc(lrc: string): LyricLine[] {
+    const lines: LyricLine[] = []
+    const tagRegex = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g
+    for (const rawLine of lrc.split(/\r?\n/)) {
+        const matches = [...rawLine.matchAll(tagRegex)]
+        if (matches.length === 0) continue
+        const text = rawLine.replace(tagRegex, "").trim()
+        for (const m of matches) {
+            const min = Number(m[1])
+            const sec = Number(m[2])
+            const fracRaw = m[3] ?? "0"
+            const ms =
+                fracRaw.length === 3
+                    ? Number(fracRaw)
+                    : fracRaw.length === 2
+                      ? Number(fracRaw) * 10
+                      : Number(fracRaw) * 100
+            const timeMs = min * 60_000 + sec * 1000 + ms
+            if (Number.isFinite(timeMs)) {
+                lines.push({ timeMs, text })
+            }
+        }
+    }
+    lines.sort((a, b) => a.timeMs - b.timeMs)
+    return lines
+}
+
+function cleanTrackQuery(title: string): string {
+    return title
+        .replace(/\s*[\(\[]\s*(?:feat\.|ft\.|with|remaster|live|ver\.|version|inst|instrumental)[^\)\]]*[\)\]]/gi, "")
+        .replace(/\s*-\s*(?:remaster|live|single|radio edit|acoustic).*$/gi, "")
+        .trim()
+}
+
+async function fetchSyncedLyrics(
+    title: string,
+    artist: string,
+    album: string,
+    durationMs: number
+): Promise<LyricsPayload> {
+    const primaryArtist = artist.split(",")[0].trim()
+    const cleanTitle = cleanTrackQuery(title)
+    const cacheKey = `${title}::${artist}::${Math.round(durationMs / 1000)}`
+    const cached = lyricsCache.get(cacheKey)
+    if (cached) return cached
+
+    const durationSec = Math.round(durationMs / 1000)
+
+    const toPayload = (item: { syncedLyrics?: string; plainLyrics?: string }): LyricsPayload => ({
+        synced: item.syncedLyrics ? parseLrc(item.syncedLyrics) : [],
+        plain: item.plainLyrics ? item.plainLyrics.split(/\r?\n/) : null,
+    })
+
+    try {
+        const getUrl = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(primaryArtist)}&track_name=${encodeURIComponent(title)}&album_name=${encodeURIComponent(album)}&duration=${durationSec}`
+        const getRes = await fetch(getUrl)
+        if (getRes.ok) {
+            const item = (await getRes.json()) as { syncedLyrics?: string; plainLyrics?: string }
+            const payload = toPayload(item)
+            if (payload.synced.length > 0 || payload.plain) {
+                lyricsCache.set(cacheKey, payload)
+                return payload
+            }
+        }
+    } catch {
+        // fallback to search
+    }
+
+    const searchQueries = [
+        `track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`,
+        `track_name=${encodeURIComponent(cleanTitle)}`,
+    ]
+
+    for (const qs of searchQueries) {
+        try {
+            const res = await fetch(`https://lrclib.net/api/search?${qs}`)
+            if (!res.ok) continue
+            const list = (await res.json()) as Array<{
+                duration?: number
+                syncedLyrics?: string
+                plainLyrics?: string
+            }>
+            if (!Array.isArray(list) || list.length === 0) continue
+
+            const ranked = [...list].sort((a, b) => {
+                const aSync = a.syncedLyrics ? 0 : 1
+                const bSync = b.syncedLyrics ? 0 : 1
+                if (aSync !== bSync) return aSync - bSync
+                const aDiff = Math.abs((a.duration ?? durationSec) - durationSec)
+                const bDiff = Math.abs((b.duration ?? durationSec) - durationSec)
+                return aDiff - bDiff
+            })
+
+            const best = ranked[0]
+            if (best) {
+                const payload = toPayload(best)
+                if (payload.synced.length > 0 || payload.plain) {
+                    lyricsCache.set(cacheKey, payload)
+                    return payload
+                }
+            }
+        } catch {
+            // continue
+        }
+    }
+
+    const empty: LyricsPayload = { synced: [], plain: null }
+    lyricsCache.set(cacheKey, empty)
+    return empty
+}
+
 function formatTime(ms: number): string {
     const totalSeconds = Math.floor(ms / 1000)
     const minutes = Math.floor(totalSeconds / 60)

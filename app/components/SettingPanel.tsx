@@ -5,6 +5,7 @@ import {
     IoChevronForward,
     IoColorPaletteOutline,
     IoGridOutline,
+    IoLanguageOutline,
     IoLocationOutline,
     IoSearch,
     IoSettingsOutline,
@@ -22,6 +23,7 @@ import {
 } from "./Clock"
 import { DateDisplay } from "./DateDisplay"
 import { getSafetyAlertEnabled, setSafetyAlertEnabled } from "./SafetyAlertOverlay"
+import { getLyricsTranslateEnabled, setLyricsTranslateEnabled } from "./MusicPlayer"
 import { fetchGoogleAuthStatus, logoutGoogle, type GoogleAuthStatus } from "../utils/schedule"
 import {
     fetchSpotifyUserProfile,
@@ -67,6 +69,9 @@ export function SettingPanel({
     const [locationResults, setLocationResults] = useState<LocationSearchResult[]>([])
     const [searchingLocation, setSearchingLocation] = useState(false)
     const [safetyAlertOn, setSafetyAlertOn] = useState<boolean>(() => getSafetyAlertEnabled())
+    const [lyricsTranslateOn, setLyricsTranslateOn] = useState<boolean>(() =>
+        getLyricsTranslateEnabled()
+    )
     const [clockAppearance, setClockAppearanceState] = useState<ClockAppearance>(() =>
         getClockAppearance()
     )
@@ -424,16 +429,52 @@ export function SettingPanel({
                                                     safetyAlertOn ? "bg-[#0A84FF]" : "bg-white/15"
                                                 }`}
                                             >
-                                                <span
-                                                    className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                                                        safetyAlertOn
-                                                            ? "translate-x-5"
-                                                            : "translate-x-0"
+                                                    <span
+                                                        className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                                                            safetyAlertOn
+                                                                ? "translate-x-5"
+                                                                : "translate-x-0"
+                                                        }`}
+                                                    />
+                                                </button>
+                                            </div>
+                                            <div className="flex items-center justify-between px-4 py-3.5">
+                                                <div className="flex items-center gap-3.5 min-w-0">
+                                                    <IoLanguageOutline className="w-4 h-4 text-sky-400 shrink-0" />
+                                                    <div className="min-w-0">
+                                                        <div className="text-[15px] font-medium text-white/95">
+                                                            가사 번역
+                                                        </div>
+                                                        <div className="text-[12px] text-white/45">
+                                                            Google Gemini 3.5 Flash Lite
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={lyricsTranslateOn}
+                                                    onClick={() => {
+                                                        const next = !lyricsTranslateOn
+                                                        setLyricsTranslateOn(next)
+                                                        setLyricsTranslateEnabled(next)
+                                                    }}
+                                                    className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
+                                                        lyricsTranslateOn
+                                                            ? "bg-[#0A84FF]"
+                                                            : "bg-white/15"
                                                     }`}
-                                                />
-                                            </button>
+                                                >
+                                                    <span
+                                                        className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                                                            lyricsTranslateOn
+                                                                ? "translate-x-5"
+                                                                : "translate-x-0"
+                                                        }`}
+                                                    />
+                                                </button>
+                                            </div>
                                         </div>
-                                    </div>
                                 </div>
                             ) : (
                                 <div className="space-y-6">

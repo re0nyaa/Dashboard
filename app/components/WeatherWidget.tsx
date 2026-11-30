@@ -708,26 +708,17 @@ export function WeatherWidget() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                             {/* 일출 / 일몰 */}
                             <div className="rounded-3xl bg-black/15 backdrop-blur-xl ring-1 ring-white/15 p-6 flex flex-col justify-between gap-4">
-                                <span className="text-sm font-bold text-white/75">일출 · 일몰</span>
-                                <svg viewBox="0 0 240 70" className="w-full h-16 overflow-visible">
-                                    <line
-                                        x1="10"
-                                        y1="56"
-                                        x2="230"
-                                        y2="56"
-                                        stroke="rgba(255,255,255,0.2)"
-                                        strokeWidth="1.5"
+                                <div className="flex items-center justify-between">
+                                    <span className="text-sm font-bold text-white/75">일출 · 일몰</span>
+                                    <SunStatusLabel
+                                        sunrise={details.astronomy.sunrise}
+                                        sunset={details.astronomy.sunset}
                                     />
-                                    <path
-                                        d="M 24 56 Q 120 -12 216 56"
-                                        fill="none"
-                                        stroke="#FCD34D"
-                                        strokeWidth="2.5"
-                                        strokeLinecap="round"
-                                    />
-                                    <circle cx="24" cy="56" r="4" fill="#FDE68A" />
-                                    <circle cx="216" cy="56" r="4" fill="#FB923C" />
-                                </svg>
+                                </div>
+                                <SunArcSvg
+                                    sunrise={details.astronomy.sunrise}
+                                    sunset={details.astronomy.sunset}
+                                />
                                 <div className="flex items-center justify-between text-sm sm:text-base font-bold">
                                     <div>
                                         <div className="text-xs text-white/65 font-medium">일출</div>
@@ -770,6 +761,100 @@ export function WeatherWidget() {
                 </div>
             )}
         </div>
+    )
+}
+
+function parseHhmmMinutes(hhmm?: string): number | null {
+    if (!hhmm || !hhmm.includes(":")) return null
+    const [hStr, mStr] = hhmm.split(":")
+    const h = Number(hStr)
+    const m = Number(mStr)
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null
+    return h * 60 + m
+}
+
+function getSunProgress(sunrise?: string, sunset?: string): {
+    state: "day" | "before" | "after" | "unknown"
+    t: number
+} {
+    const rise = parseHhmmMinutes(sunrise)
+    const set = parseHhmmMinutes(sunset)
+    if (rise === null || set === null || set <= rise) {
+        return { state: "unknown", t: 0.5 }
+    }
+    const now = new Date()
+    const nowMin = now.getHours() * 60 + now.getMinutes()
+    if (nowMin < rise) return { state: "before", t: 0 }
+    if (nowMin > set) return { state: "after", t: 1 }
+    return { state: "day", t: (nowMin - rise) / (set - rise) }
+}
+
+function SunStatusLabel({ sunrise, sunset }: { sunrise?: string; sunset?: string }) {
+    const { state, t } = getSunProgress(sunrise, sunset)
+    if (state === "unknown") return null
+    const label =
+        state === "before"
+            ? "일출 전"
+            : state === "after"
+              ? "일몰 후"
+              : `낮 진행 ${Math.round(t * 100)}%`
+    return <span className="text-xs font-medium text-amber-200/85">{label}</span>
+}
+
+function SunArcSvg({ sunrise, sunset }: { sunrise?: string; sunset?: string }) {
+    const { state, t } = getSunProgress(sunrise, sunset)
+    const omt = 1 - t
+    const sunX = omt * omt * 24 + 2 * omt * t * 120 + t * t * 216
+    const sunY = omt * omt * 56 + 2 * omt * t * -12 + t * t * 56
+
+    return (
+        <svg viewBox="0 0 240 70" className="w-full h-16 overflow-visible">
+            <line
+                x1="10"
+                y1="56"
+                x2="230"
+                y2="56"
+                stroke="rgba(255,255,255,0.2)"
+                strokeWidth="1.5"
+            />
+            <path
+                d="M 24 56 Q 120 -12 216 56"
+                fill="none"
+                stroke={state === "day" ? "rgba(252,211,77,0.35)" : "#FCD34D"}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+            />
+            {state === "day" && (
+                <path
+                    d="M 24 56 Q 120 -12 216 56"
+                    fill="none"
+                    stroke="#FCD34D"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    pathLength={100}
+                    strokeDasharray={`${Math.max(1, t * 100)} 100`}
+                />
+            )}
+            <circle cx="24" cy="56" r="3.5" fill="#FDE68A" />
+            <circle cx="216" cy="56" r="3.5" fill="#FB923C" />
+            {state === "day" ? (
+                <g>
+                    <circle cx={sunX} cy={sunY} r="10" fill="rgba(253, 224, 71, 0.28)" />
+                    <circle
+                        cx={sunX}
+                        cy={sunY}
+                        r="5.5"
+                        fill="#FDE047"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.5"
+                    />
+                </g>
+            ) : state === "before" ? (
+                <circle cx="24" cy="56" r="5" fill="#FDE68A" opacity="0.7" />
+            ) : state === "after" ? (
+                <circle cx="216" cy="56" r="5" fill="#FB923C" opacity="0.7" />
+            ) : null}
+        </svg>
     )
 }
 

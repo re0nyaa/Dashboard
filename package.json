@@ -12,6 +12,7 @@
         "tauri": "tauri"
     },
     "dependencies": {
+        "@google/genai": "^3.6.1",
         "@react-router/node": "7.10.1",
         "@react-router/serve": "7.10.1",
         "@tauri-apps/api": "^2",

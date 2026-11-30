@@ -6,6 +6,7 @@ export default [
     route("api/safety-alert", "routes/api.safety-alert.ts"),
     route("api/schedule", "routes/api.schedule.ts"),
     route("api/weather", "routes/api.weather.ts"),
+    route("api/lyrics-translate", "routes/api.lyrics-translate.ts"),
     route("api/google/auth", "routes/api.google.auth.ts"),
     route("api/google/events", "routes/api.google.events.ts"),
     route("auth/google", "routes/auth.google.ts"),
