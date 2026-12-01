@@ -46,6 +46,7 @@ import type { Oklch } from "culori"
 interface Track {
     id?: string
     uri?: string
+    isrc?: string
     title: string
     artist: string
     album: string
@@ -488,6 +489,7 @@ export function MusicPlayer() {
         try {
             const saved = localStorage.getItem("dashboard.music.tab.v1")
             if (saved === "lyrics" || saved === "playlist" || saved === "library") return saved
+            if (saved === "credits") return "lyrics"
         } catch {
             // ignore
         }
@@ -509,6 +511,8 @@ export function MusicPlayer() {
     const [lyricsTranslating, setLyricsTranslating] = useState(false)
     const [lyricsTranslateFailed, setLyricsTranslateFailed] = useState(false)
     const [lyricsTranslateNonce, setLyricsTranslateNonce] = useState(0)
+    const [creditsData, setCreditsData] = useState<MusicCreditsResponse | null>(null)
+    const [creditsLoading, setCreditsLoading] = useState(false)
     const [lyricsFade, setLyricsFade] = useState({ top: false, bottom: false })
     const [lyricsUserScrolled, setLyricsUserScrolled] = useState(false)
     const lyricsScrollRef = useRef<HTMLDivElement | null>(null)
@@ -764,6 +768,7 @@ export function MusicPlayer() {
         return {
             id: t?.id,
             uri: t?.uri,
+            isrc: typeof t?.external_ids?.isrc === "string" ? t.external_ids.isrc : undefined,
             title: t?.name ?? "-",
             artist: Array.isArray(t?.artists)
                 ? t.artists
@@ -1126,6 +1131,7 @@ export function MusicPlayer() {
             return
         }
         let cancelled = false
+        setLyricsData(null)
         setLyricsLoading(true)
         fetchSyncedLyrics(
             currentTrack.title,
@@ -1148,6 +1154,58 @@ export function MusicPlayer() {
     }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.duration])
 
     useEffect(() => {
+        if (!currentTrack?.id || !currentTrack.title) {
+            setCreditsData(null)
+            return
+        }
+        const cacheKey = `${currentTrack.id}::${currentTrack.title}`
+        const cached = getCachedMusicCredits(cacheKey)
+        if (cached) {
+            setCreditsData(cached)
+            setCreditsLoading(false)
+            return
+        }
+        const controller = new AbortController()
+        let cancelled = false
+        setCreditsData(null)
+        setCreditsLoading(true)
+        const qs = new URLSearchParams({
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            duration: String(currentTrack.duration),
+        })
+        if (currentTrack.isrc) qs.set("isrc", currentTrack.isrc)
+        if (currentTrack.album && currentTrack.album !== "-") qs.set("album", currentTrack.album)
+        fetch(`/api/music-credits?${qs.toString()}`, { signal: controller.signal })
+            .then(async (res) => (res.ok ? ((await res.json()) as MusicCreditsResponse) : null))
+            .then((res) => {
+                if (cancelled) return
+                const payload = res ?? { credits: [] }
+                if (payload.mbid) {
+                    setCachedMusicCredits(cacheKey, payload)
+                }
+                setCreditsData(payload)
+            })
+            .catch(() => {
+                if (!cancelled) setCreditsData({ credits: [] })
+            })
+            .finally(() => {
+                if (!cancelled) setCreditsLoading(false)
+            })
+        return () => {
+            cancelled = true
+            controller.abort()
+        }
+    }, [
+        currentTrack?.id,
+        currentTrack?.isrc,
+        currentTrack?.title,
+        currentTrack?.artist,
+        currentTrack?.album,
+        currentTrack?.duration,
+    ])
+
+    useEffect(() => {
         const onChange = () => setLyricsTranslateOn(getLyricsTranslateEnabled())
         window.addEventListener("dashboard:lyrics-translate-changed", onChange)
         window.addEventListener("storage", onChange)
@@ -1158,7 +1216,7 @@ export function MusicPlayer() {
     }, [])
 
     useEffect(() => {
-        if (!lyricsTranslateOn || !lyricsData || !currentTrack?.id) {
+        if (!lyricsTranslateOn || lyricsLoading || !lyricsData || !currentTrack?.id) {
             setTranslatedLines(null)
             setLyricsTranslating(false)
             setLyricsTranslateFailed(false)
@@ -1168,8 +1226,12 @@ export function MusicPlayer() {
             lyricsData.synced.length > 0
                 ? lyricsData.synced.map((l) => l.text)
                 : (lyricsData.plain ?? [])
-        if (sourceLines.length === 0) {
+        const hasTranslatableLine = sourceLines.some(
+            (l) => l.trim().length > 0 && !/^[♪♫\s\p{P}\p{S}]+$/u.test(l.trim())
+        )
+        if (!hasTranslatableLine) {
             setTranslatedLines(null)
+            setLyricsTranslating(false)
             setLyricsTranslateFailed(false)
             return
         }
@@ -1223,6 +1285,7 @@ export function MusicPlayer() {
         }
     }, [
         lyricsTranslateOn,
+        lyricsLoading,
         lyricsData,
         currentTrack?.id,
         currentTrack?.title,
@@ -2084,6 +2147,91 @@ export function MusicPlayer() {
                                                             이 곡의 가사를 찾지 못했어요.
                                                         </div>
                                                     )}
+                                                    {!lyricsLoading &&
+                                                    (creditsLoading ||
+                                                        (creditsData && creditsData.credits.length > 0)) ? (
+                                                        <div
+                                                            className="mt-6 pt-5 pb-6 border-t space-y-2.5 text-left"
+                                                            style={{
+                                                                borderColor: applyOpacity(
+                                                                    textColor,
+                                                                    0.14
+                                                                ).rgba,
+                                                            }}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span
+                                                                    className="text-xs font-bold tracking-wide"
+                                                                    style={{
+                                                                        color: applyOpacity(
+                                                                            textColor,
+                                                                            0.72
+                                                                        ).rgba,
+                                                                    }}
+                                                                >
+                                                                    크레딧
+                                                                </span>
+                                                                <span
+                                                                    className="text-[11px] font-medium"
+                                                                    style={{
+                                                                        color: applyOpacity(
+                                                                            textColor,
+                                                                            0.48
+                                                                        ).rgba,
+                                                                    }}
+                                                                >
+                                                                    {creditsData?.releaseDate
+                                                                        ? `${creditsData.releaseDate} · MusicBrainz`
+                                                                        : "MusicBrainz"}
+                                                                </span>
+                                                            </div>
+                                                            {creditsLoading ? (
+                                                                <div
+                                                                    className="text-xs font-medium py-1"
+                                                                    style={{
+                                                                        color: applyOpacity(
+                                                                            textColor,
+                                                                            0.55
+                                                                        ).rgba,
+                                                                    }}
+                                                                >
+                                                                    크레딧을 불러오는 중...
+                                                                </div>
+                                                            ) : (
+                                                                <div className="space-y-1.5">
+                                                                    {creditsData?.credits.map((c) => (
+                                                                        <div
+                                                                            key={c.role}
+                                                                            className="flex items-baseline justify-between gap-3 text-xs leading-relaxed"
+                                                                        >
+                                                                            <span
+                                                                                className="shrink-0 font-semibold"
+                                                                                style={{
+                                                                                    color: applyOpacity(
+                                                                                        textColor,
+                                                                                        0.58
+                                                                                    ).rgba,
+                                                                                }}
+                                                                            >
+                                                                                {c.role}
+                                                                            </span>
+                                                                            <span
+                                                                                className="text-right font-semibold"
+                                                                                style={{
+                                                                                    color: applyOpacity(
+                                                                                        textColor,
+                                                                                        0.88
+                                                                                    ).rgba,
+                                                                                }}
+                                                                            >
+                                                                                {c.names.join(", ")}
+                                                                            </span>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ) : null}
                                                 </div>
                                                 <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
                                                     <AnimatePresence>
@@ -2464,10 +2612,154 @@ export function setLyricsTranslateEnabled(enabled: boolean): void {
 
 type LyricLine = { timeMs: number; text: string }
 type LyricsPayload = { synced: LyricLine[]; plain: string[] | null }
+type MusicCreditsResponse = {
+    mbid?: string
+    title?: string
+    artist?: string
+    releaseDate?: string
+    credits: Array<{ role: string; names: string[] }>
+}
+
+type MusicCreditSection = {
+    title: string
+    entries: Array<{ name: string; roles: string[] }>
+}
+
+function groupMusicCredits(data: MusicCreditsResponse): MusicCreditSection[] {
+    const sectionsOrder = [
+        "아티스트",
+        "작곡 및 작사",
+        "프로덕션 및 엔지니어링",
+        "연주자/가수",
+        "출처",
+    ] as const
+
+    const roleToSection = (role: string): { section: (typeof sectionsOrder)[number]; label: string } => {
+        switch (role) {
+            case "아티스트":
+                return { section: "아티스트", label: "메인 아티스트" }
+            case "작사":
+                return { section: "작곡 및 작사", label: "작사가" }
+            case "작곡":
+                return { section: "작곡 및 작사", label: "작곡가" }
+            case "작사·작곡":
+                return { section: "작곡 및 작사", label: "작사·작곡가" }
+            case "편곡":
+            case "악기 편곡":
+            case "오케스트레이션":
+                return { section: "작곡 및 작사", label: role }
+            case "프로듀서":
+            case "공동 프로듀서":
+            case "총괄 프로듀서":
+            case "레코딩":
+            case "믹싱":
+            case "마스터링":
+            case "프로그래밍":
+            case "엔지니어":
+            case "리믹스":
+            case "편집":
+            case "악기 테크니션":
+                return { section: "프로덕션 및 엔지니어링", label: role }
+            case "레이블":
+            case "앨범":
+                return { section: "출처", label: role }
+            default:
+                return { section: "연주자/가수", label: role }
+        }
+    }
+
+    const bySection = new Map<string, Map<string, Set<string>>>()
+    for (const s of sectionsOrder) {
+        bySection.set(s, new Map())
+    }
+
+    for (const item of data.credits) {
+        const { section, label } = roleToSection(item.role)
+        const personMap = bySection.get(section)!
+        for (const name of item.names) {
+            let roles = personMap.get(name)
+            if (!roles) {
+                roles = new Set<string>()
+                personMap.set(name, roles)
+            }
+            if (section !== "출처") {
+                roles.add(label)
+            }
+        }
+    }
+
+    if (data.mbid && (bySection.get("출처")?.size ?? 0) === 0) {
+        bySection.get("출처")!.set("MusicBrainz", new Set())
+    }
+
+    return sectionsOrder
+        .map((title) => {
+            const personMap = bySection.get(title)!
+            const entries = Array.from(personMap.entries()).map(([name, roles]) => ({
+                name,
+                roles: Array.from(roles),
+            }))
+            return { title, entries }
+        })
+        .filter((s) => s.entries.length > 0)
+}
 
 const lyricsCache = new Map<string, LyricsPayload>()
 const lyricsTranslationCache = new Map<string, string[]>()
+const musicCreditsCache = new Map<string, MusicCreditsResponse>()
 const dominantColorCache = new Map<string, string>()
+
+const MUSIC_CREDITS_STORAGE_KEY = "dashboard.music.credits.v1"
+const MUSIC_CREDITS_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+function getCachedMusicCredits(key: string): MusicCreditsResponse | null {
+    const mem = musicCreditsCache.get(key)
+    if (mem) return mem
+    if (typeof window === "undefined") return null
+    try {
+        const raw = localStorage.getItem(MUSIC_CREDITS_STORAGE_KEY)
+        if (!raw) return null
+        const store = JSON.parse(raw) as Record<
+            string,
+            { savedAt?: number; payload?: MusicCreditsResponse }
+        >
+        const entry = store?.[key]
+        if (
+            entry?.payload?.mbid &&
+            typeof entry.savedAt === "number" &&
+            Date.now() - entry.savedAt < MUSIC_CREDITS_TTL_MS
+        ) {
+            musicCreditsCache.set(key, entry.payload)
+            return entry.payload
+        }
+    } catch {
+        // ignore
+    }
+    return null
+}
+
+function setCachedMusicCredits(key: string, payload: MusicCreditsResponse): void {
+    musicCreditsCache.set(key, payload)
+    if (typeof window === "undefined") return
+    try {
+        const raw = localStorage.getItem(MUSIC_CREDITS_STORAGE_KEY)
+        const store = (raw ? JSON.parse(raw) : {}) as Record<
+            string,
+            { savedAt: number; payload: MusicCreditsResponse }
+        >
+        store[key] = { savedAt: Date.now(), payload }
+        const keys = Object.keys(store)
+        if (keys.length > 50) {
+            keys.sort((a, b) => (store[a]?.savedAt ?? 0) - (store[b]?.savedAt ?? 0))
+            for (const oldKey of keys.slice(0, keys.length - 50)) {
+                delete store[oldKey]
+            }
+        }
+        localStorage.setItem(MUSIC_CREDITS_STORAGE_KEY, JSON.stringify(store))
+    } catch {
+        // ignore
+    }
+}
 
 function parseLrc(lrc: string): LyricLine[] {
     const lines: LyricLine[] = []

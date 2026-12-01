@@ -21,8 +21,49 @@ function OWIcon({ icon, size = 150 }: { icon: string; size?: number }) {
     return <img src={`/weather/${icon}.svg`} width={size} height={size} alt="" draggable={false} />
 }
 
+const WEATHER_CACHE_KEY = "dashboard.weather.data.v1"
+const WEATHER_CLIENT_TTL_MS = 15 * 60 * 1000
+let memoryWeatherCache: { key: string; data: WeatherCardData } | null = null
+
+function weatherCacheKeyForPref(pref: ReturnType<typeof getLocationPreference>): string {
+    return pref.mode === "manual"
+        ? `manual:${pref.lat.toFixed(3)},${pref.lon.toFixed(3)}`
+        : "auto"
+}
+
+function loadWeatherCache(): WeatherCardData | null {
+    const key = weatherCacheKeyForPref(getLocationPreference())
+    if (memoryWeatherCache && memoryWeatherCache.key === key) {
+        return memoryWeatherCache.data
+    }
+    if (typeof window === "undefined") return null
+    try {
+        const raw = localStorage.getItem(WEATHER_CACHE_KEY)
+        if (!raw) return null
+        const parsed = JSON.parse(raw) as { key?: string; data?: WeatherCardData }
+        if (parsed?.key === key && parsed.data && typeof parsed.data === "object") {
+            memoryWeatherCache = { key, data: parsed.data }
+            return parsed.data
+        }
+    } catch {
+        // ignore
+    }
+    return null
+}
+
+function saveWeatherCache(data: WeatherCardData): void {
+    const key = weatherCacheKeyForPref(getLocationPreference())
+    memoryWeatherCache = { key, data }
+    if (typeof window === "undefined") return
+    try {
+        localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({ key, data }))
+    } catch {
+        // ignore
+    }
+}
+
 export function WeatherWidget() {
-    const [data, setData] = useState<WeatherCardData | null>(null)
+    const [data, setData] = useState<WeatherCardData | null>(() => loadWeatherCache())
     const [showDetail, setShowDetail] = useState(false)
 
     const containerRef = useRef<HTMLDivElement | null>(null)
@@ -35,7 +76,10 @@ export function WeatherWidget() {
         axisLocked: "none" | "y" | "x"
     } | null>(null)
     const isCancelledRef = useRef(false)
-    const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+    const [lastUpdated, setLastUpdated] = useState<Date | null>(() => {
+        const c = loadWeatherCache()
+        return c?.lastUpdated ? new Date(c.lastUpdated) : null
+    })
     const [isRefreshing, setIsRefreshing] = useState(false)
 
     const autoLocationRaw =
@@ -99,52 +143,55 @@ export function WeatherWidget() {
     }
 
     const load = useCallback(async (force = false) => {
-        const pref = getLocationPreference()
-        if (pref.mode === "manual") {
-            const next = await fetchWeather({ lat: pref.lat, lon: pref.lon }, force)
+        if (!force) {
+            const cachedWeather = loadWeatherCache()
+            const updatedAt = cachedWeather?.lastUpdated ? Date.parse(cachedWeather.lastUpdated) : NaN
+            if (Number.isFinite(updatedAt) && Date.now() - updatedAt < WEATHER_CLIENT_TTL_MS) {
+                return
+            }
+        }
+
+        const applyData = (next: WeatherCardData | null) => {
             if (!isCancelledRef.current && next) {
+                saveWeatherCache(next)
                 setData(next)
                 setLastUpdated(next.lastUpdated ? new Date(next.lastUpdated) : new Date())
             }
+        }
+
+        const pref = getLocationPreference()
+        if (pref.mode === "manual") {
+            applyData(await fetchWeather({ lat: pref.lat, lon: pref.lon }, force))
             return
         }
 
         if (autoLocation) {
             const cached = readCachedCoords()
             if (cached) {
-                const next = await fetchWeather(cached, force)
-                if (!isCancelledRef.current && next) {
-                    setData(next)
-                    setLastUpdated(new Date())
-                }
-            } else {
-                const base = await fetchWeather(undefined, force)
-                if (!isCancelledRef.current && base) {
-                    setData(base)
-                    setLastUpdated(new Date())
-                }
+                applyData(await fetchWeather(cached, force))
+                return
             }
 
+            if (force) {
+                const coords = await getCoords()
+                if (coords) {
+                    writeCachedCoords(coords)
+                    applyData(await fetchWeather(coords, true))
+                    return
+                }
+                applyData(await fetchWeather(undefined, true))
+                return
+            }
+
+            applyData(await fetchWeather(undefined, false))
             const coords = await getCoords()
             if (!coords) return
             writeCachedCoords(coords)
-            const next = await fetchWeather(coords, force)
-            if (!isCancelledRef.current && next) {
-                setData(next)
-                if (next.lastUpdated) {
-                    setLastUpdated(new Date(next.lastUpdated))
-                }
-            }
+            applyData(await fetchWeather(coords, false))
             return
         }
 
-        const next = await fetchWeather(undefined, force)
-        if (!isCancelledRef.current && next) {
-            setData(next)
-            if (next.lastUpdated) {
-                setLastUpdated(new Date(next.lastUpdated))
-            }
-        }
+        applyData(await fetchWeather(undefined, force))
     }, [])
 
     useEffect(() => {
@@ -153,11 +200,18 @@ export function WeatherWidget() {
         const onLocationChange = () => {
             void load(true)
         }
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                void load(false)
+            }
+        }
         window.addEventListener("dashboard:location-changed", onLocationChange)
-        const interval = window.setInterval(() => load(false), 30 * 60 * 1000)
+        document.addEventListener("visibilitychange", onVisibilityChange)
+        const interval = window.setInterval(() => void load(false), 60 * 1000)
         return () => {
             isCancelledRef.current = true
             window.removeEventListener("dashboard:location-changed", onLocationChange)
+            document.removeEventListener("visibilitychange", onVisibilityChange)
             window.clearInterval(interval)
         }
     }, [load])
@@ -334,23 +388,23 @@ export function WeatherWidget() {
                         )}
                         <button
                             type="button"
-                            className="flex items-center gap-2 text-xs sm:text-sm font-medium bg-black/15 hover:bg-black/25 backdrop-blur-md px-3.5 py-1.5 rounded-full transition-colors cursor-pointer"
+                            disabled={isRefreshing}
+                            className="flex items-center gap-2 text-xs sm:text-sm font-medium bg-black/15 hover:bg-black/25 backdrop-blur-md px-3.5 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-70"
                             onClick={async (e) => {
                                 e.stopPropagation()
+                                if (isRefreshing) return
                                 setIsRefreshing(true)
                                 try {
                                     await load(true)
                                 } catch (err) {
                                     console.error(err)
                                 } finally {
-                                    setTimeout(() => setIsRefreshing(false), 700)
+                                    setIsRefreshing(false)
                                 }
                             }}
                         >
                             <span>{lastUpdated ? formatTime(lastUpdated) : "업데이트 없음"}</span>
-                            <FaRedoAlt
-                                className={`w-3 h-3 ${isRefreshing ? "animate-[spin_700ms_linear]" : ""}`}
-                            />
+                            <FaRedoAlt className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
                         </button>
                     </div>
                 </div>

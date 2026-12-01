@@ -20,8 +20,8 @@ const KMA_TYP01_BASE = "https://apihub.kma.go.kr/api/typ01/url"
 const AIRKOREA_STATION_BASE = "https://apis.data.go.kr/B552584/MsrstnInfoInqireSvc"
 const AIRKOREA_AIR_BASE = "https://apis.data.go.kr/B552584/ArpltnInforInqireSvc"
 
-const WEATHER_CACHE_TTL_MS = 60 * 1000
-const DETAILS_EXTRA_CACHE_TTL_MS = 10 * 60 * 1000
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000
+const DETAILS_EXTRA_CACHE_TTL_MS = 15 * 60 * 1000
 const MID_FCST_CACHE_TTL_MS = 30 * 60 * 1000
 const LOCATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -1226,11 +1226,11 @@ async function fetchKmaPayload(
             : Promise.resolve([] as KmaFcstItem[]),
     ])
 
-    // 2단계: 부가 기상청 지표(UV·꽃가루·ASOS) 10분 캐시 적용 조회 (일시 실패 시 이전 정상값 보존)
+    // 2단계: 부가 기상청 지표(UV·꽃가루·ASOS) 10분 캐시 적용 조회 (일시 실패 시 이전 정상값 보존, 최초 응답은 2.2초 상한)
     const prevExtra = cachedExtra?.data
-    const extraDetails = hasFreshExtra
-        ? cachedExtra!.data
-        : await Promise.all([
+    const extraPromise = hasFreshExtra
+        ? Promise.resolve(cachedExtra!.data)
+        : Promise.all([
               airPromise,
               fetchKmaUvAndPollen(region, nowMs, kmaApiKey),
               fetchKmaAsos(region, nowMs, kmaApiKey),
@@ -1254,6 +1254,21 @@ async function fetchKmaPayload(
               })
               return data
           })
+
+    const extraDetails: {
+        airQuality?: WeatherAirQuality
+        uv?: WeatherUvIndex
+        pollen?: WeatherPollen
+        pressure?: number
+        visibility?: number
+        asosDewPoint?: number
+        yesterday?: { minTemp: number; maxTemp: number }
+    } = hasFreshExtra
+        ? await extraPromise
+        : await Promise.race([
+              extraPromise,
+              delay(forceRefresh ? 3000 : 2200).then(() => prevExtra ?? {}),
+          ])
 
     // 1) 초단기실황 파싱
     const ncstMap: Record<string, number> = {}
@@ -1903,7 +1918,7 @@ export async function loader({ request }: { request: Request }) {
         status: 200,
         headers: {
             "content-type": "application/json; charset=utf-8",
-            "cache-control": forceRefresh ? "no-store" : "public, max-age=600",
+            "cache-control": forceRefresh ? "no-store" : "public, max-age=900",
         },
     })
 }
