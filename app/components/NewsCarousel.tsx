@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { fetchNews, type NewsItem } from "../utils/rss"
+import {
+    fetchNews,
+    getActiveNewsFeed,
+    getActiveNewsFeedUrl,
+    getFaviconUrl,
+    NEWS_FEED_CHANGE_EVENT,
+    type NewsItem,
+    type RssFeedPreset,
+} from "../utils/rss"
 import { AnimatePresence, motion } from "framer-motion"
 import { toDataURL } from "qrcode"
 import { isLightClockAppearance, useClockAppearance } from "./Clock"
@@ -8,6 +16,7 @@ const NEWS_CACHE_KEY = "dashboard.news.cache.v1"
 const NEWS_TTL_MS = 5 * 60 * 1000
 
 type NewsCache = {
+    feedUrl: string
     news: NewsItem[]
     currentIndex: number
     qrByLink: Record<string, string>
@@ -17,30 +26,38 @@ type NewsCache = {
 let memoryNewsCache: NewsCache | null = null
 
 function loadNewsCache(): NewsCache {
-    if (memoryNewsCache) return memoryNewsCache
+    const activeUrl = getActiveNewsFeedUrl()
+    if (memoryNewsCache && memoryNewsCache.feedUrl === activeUrl) return memoryNewsCache
     if (typeof window !== "undefined") {
         try {
             const raw = localStorage.getItem(NEWS_CACHE_KEY)
             if (raw) {
                 const parsed = JSON.parse(raw) as Partial<NewsCache>
-                const cache: NewsCache = {
-                    news: Array.isArray(parsed.news) ? parsed.news : [],
-                    currentIndex: typeof parsed.currentIndex === "number" ? parsed.currentIndex : 0,
-                    qrByLink: parsed.qrByLink && typeof parsed.qrByLink === "object" ? parsed.qrByLink : {},
-                    fetchedAt: typeof parsed.fetchedAt === "number" ? parsed.fetchedAt : 0,
+                if (parsed.feedUrl === activeUrl) {
+                    const cache: NewsCache = {
+                        feedUrl: activeUrl,
+                        news: Array.isArray(parsed.news) ? parsed.news : [],
+                        currentIndex:
+                            typeof parsed.currentIndex === "number" ? parsed.currentIndex : 0,
+                        qrByLink:
+                            parsed.qrByLink && typeof parsed.qrByLink === "object"
+                                ? parsed.qrByLink
+                                : {},
+                        fetchedAt: typeof parsed.fetchedAt === "number" ? parsed.fetchedAt : 0,
+                    }
+                    memoryNewsCache = cache
+                    return cache
                 }
-                memoryNewsCache = cache
-                return cache
             }
         } catch {
             // ignore storage errors
         }
     }
-    return { news: [], currentIndex: 0, qrByLink: {}, fetchedAt: 0 }
+    return { feedUrl: activeUrl, news: [], currentIndex: 0, qrByLink: {}, fetchedAt: 0 }
 }
 
 function saveNewsCache(patch: Partial<NewsCache>) {
-    const next: NewsCache = { ...loadNewsCache(), ...patch }
+    const next: NewsCache = { ...loadNewsCache(), ...patch, feedUrl: getActiveNewsFeedUrl() }
     memoryNewsCache = next
     if (typeof window === "undefined") return
     try {
@@ -51,6 +68,7 @@ function saveNewsCache(patch: Partial<NewsCache>) {
 }
 
 export function NewsCarousel() {
+    const [activeFeed, setActiveFeed] = useState<RssFeedPreset>(() => getActiveNewsFeed())
     const [news, setNews] = useState<NewsItem[]>(() => loadNewsCache().news)
     const [currentIndex, setCurrentIndex] = useState(() => {
         const c = loadNewsCache()
@@ -80,9 +98,20 @@ export function NewsCarousel() {
         if (c.news.length === 0 || Date.now() - c.fetchedAt >= NEWS_TTL_MS) {
             void loadNews(false)
         }
+        const handleFeedChange = () => {
+            memoryNewsCache = null
+            setActiveFeed(getActiveNewsFeed())
+            setNews([])
+            setCurrentIndex(0)
+            void loadNews(false)
+        }
+        window.addEventListener(NEWS_FEED_CHANGE_EVENT, handleFeedChange)
         // 5분마다 갱신
         const interval = setInterval(() => void loadNews(false), NEWS_TTL_MS)
-        return () => clearInterval(interval)
+        return () => {
+            window.removeEventListener(NEWS_FEED_CHANGE_EVENT, handleFeedChange)
+            clearInterval(interval)
+        }
     }, [])
 
     const loadNews = async (silent = false) => {
@@ -93,8 +122,9 @@ export function NewsCarousel() {
         } else if (loadNewsCache().news.length === 0) {
             setIsLoading(true)
         }
+        const activeFeedUrl = getActiveNewsFeedUrl()
         const [items] = await Promise.all([
-            fetchNews(MAX_ITEMS, silent),
+            fetchNews(MAX_ITEMS, silent, activeFeedUrl),
             silent ? new Promise((r) => setTimeout(r, 500)) : Promise.resolve(),
         ])
         const trimmed = items.slice(0, MAX_ITEMS)
@@ -274,17 +304,27 @@ export function NewsCarousel() {
                     {/* 상단 메타 바 */}
                     <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                            <img
-                                src="/sbs.svg"
-                                alt="SBS 뉴스"
-                                className="w-8 h-8 sm:w-10 sm:h-10"
-                            />
+                            {(() => {
+                                const logoSrc =
+                                    activeFeed.logo ||
+                                    getFaviconUrl(currentNews.link || activeFeed.url)
+                                return logoSrc ? (
+                                    <img
+                                        src={logoSrc}
+                                        alt={activeFeed.name}
+                                        onError={(e) => {
+                                            e.currentTarget.style.display = "none"
+                                        }}
+                                        className="w-8 h-8 sm:w-10 sm:h-10 object-contain rounded-lg"
+                                    />
+                                ) : null
+                            })()}
                             <span
                                 className={`text-xs sm:text-sm font-bold tracking-wider uppercase ${
                                     isLight ? "text-zinc-500" : "text-white/55"
                                 }`}
                             >
-                                주요 뉴스 · {currentIndex + 1} / {count}
+                                {activeFeed.name} · {currentIndex + 1} / {count}
                             </span>
                         </div>
                         <span
@@ -292,13 +332,21 @@ export function NewsCarousel() {
                                 isLight ? "text-zinc-400" : "text-white/45"
                             }`}
                         >
-                            {new Date(currentNews.pubDate.toString()).toLocaleString("ko-KR", {
-                                year: "numeric",
-                                month: "2-digit",
-                                day: "2-digit",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                            })}
+                            {(() => {
+                                const raw = currentNews.pubDate?.toString().trim()
+                                if (!raw) return ""
+                                const dt = new Date(raw)
+                                if (Number.isNaN(dt.getTime())) {
+                                    return /^\d{4}년/.test(raw) ? raw : ""
+                                }
+                                return dt.toLocaleString("ko-KR", {
+                                    year: "numeric",
+                                    month: "2-digit",
+                                    day: "2-digit",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                })
+                            })()}
                         </span>
                     </div>
 

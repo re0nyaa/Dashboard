@@ -18,6 +18,10 @@ import { CalendarWidget } from "~/components/CalendarWidget"
 import { ScheduleWidget } from "~/components/ScheduleWidget"
 import { SettingPanel } from "~/components/SettingPanel"
 import { WeatherWidget } from "~/components/WeatherWidget"
+import { MemoWidget } from "~/components/MemoWidget"
+import { StockWidget } from "~/components/StockWidget"
+import { TimerWidget } from "~/components/TimerWidget"
+import { TransitWidget } from "~/components/TransitWidget"
 
 const CARD_W = 1280
 const CARD_H = 720
@@ -116,7 +120,16 @@ export default function Home() {
         return () => document.removeEventListener("contextmenu", handler)
     }, [])
 
-    type WidgetId = "news" | "weather" | "calendar" | "schedule" | "music"
+    type WidgetId =
+        | "news"
+        | "weather"
+        | "calendar"
+        | "schedule"
+        | "music"
+        | "memo"
+        | "stocks"
+        | "timer"
+        | "transit"
 
     const WIDGET_CATALOG: {
         id: WidgetId
@@ -128,9 +141,14 @@ export default function Home() {
         { id: "calendar", label: "달력", render: () => <CalendarWidget key="calendar" /> },
         { id: "schedule", label: "일정", render: () => <ScheduleWidget key="schedule" /> },
         { id: "music", label: "음악", render: () => <MusicPlayer key="music" /> },
+        { id: "memo", label: "메모", render: () => <MemoWidget key="memo" /> },
+        { id: "stocks", label: "주식", render: () => <StockWidget key="stocks" /> },
+        { id: "timer", label: "타이머", render: () => <TimerWidget key="timer" /> },
+        { id: "transit", label: "대중교통", render: () => <TransitWidget key="transit" /> },
     ]
     const DEFAULT_WIDGET_ORDER: WidgetId[] = WIDGET_CATALOG.map((w) => w.id)
     const STORAGE_KEY = "dashboard.widgetsOrder.v1"
+    const KNOWN_STORAGE_KEY = "dashboard.widgetsKnown.v1"
 
     const [activePage, setActivePage] = useState(0)
     const [direction, setDirection] = useState<1 | -1>(1)
@@ -146,6 +164,7 @@ export default function Home() {
     useEffect(() => {
         try {
             const raw = localStorage.getItem(STORAGE_KEY)
+            const rawKnown = localStorage.getItem(KNOWN_STORAGE_KEY)
             if (raw) {
                 const parsed = JSON.parse(raw)
                 if (Array.isArray(parsed)) {
@@ -153,10 +172,17 @@ export default function Home() {
                     const filtered = parsed.filter(
                         (id): id is WidgetId => typeof id === "string" && validIds.has(id as WidgetId)
                     )
-                    const deduped = Array.from(new Set(filtered))
+                    const knownSet = new Set<string>(
+                        rawKnown ? (JSON.parse(rawKnown) as string[]) : filtered
+                    )
+                    const newlyAdded = DEFAULT_WIDGET_ORDER.filter(
+                        (id) => !knownSet.has(id) && !filtered.includes(id)
+                    )
+                    const deduped = Array.from(new Set([...filtered, ...newlyAdded]))
                     setWidgetsOrder(deduped)
                 }
             }
+            localStorage.setItem(KNOWN_STORAGE_KEY, JSON.stringify(DEFAULT_WIDGET_ORDER))
         } catch {
             // ignore storage errors
         } finally {

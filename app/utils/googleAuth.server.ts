@@ -4,6 +4,7 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+const GOOGLE_TASKS_API = "https://tasks.googleapis.com/tasks/v1"
 
 const COOKIE_ACCESS = "gcal_access_token"
 const COOKIE_REFRESH = "gcal_refresh_token"
@@ -111,6 +112,7 @@ export function createGoogleAuthUrl(requestUrl: string): { url: string; state: s
             "email",
             "profile",
             "https://www.googleapis.com/auth/calendar",
+            "https://www.googleapis.com/auth/tasks",
         ].join(" ")
     )
     url.searchParams.set("access_type", "offline")
@@ -240,6 +242,21 @@ export async function googleCalendarFetch(
     init?: RequestInit
 ): Promise<Response> {
     return fetch(`${GOOGLE_CALENDAR_API}${path}`, {
+        ...init,
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "content-type": "application/json",
+            ...(init?.headers ?? {}),
+        },
+    })
+}
+
+export async function googleTasksFetch(
+    accessToken: string,
+    path: string,
+    init?: RequestInit
+): Promise<Response> {
+    return fetch(`${GOOGLE_TASKS_API}${path}`, {
         ...init,
         headers: {
             Authorization: `Bearer ${accessToken}`,

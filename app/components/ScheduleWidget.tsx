@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { IoClose } from "react-icons/io5"
+import { IoCheckmark, IoClose } from "react-icons/io5"
+import type { GoogleTaskItem } from "../routes/api.google.tasks"
 import {
     createGoogleEvent,
     deleteGoogleEvent,
     fetchGoogleAuthStatus,
     fetchGoogleCalendarData,
-    fetchSchedule,
     type GoogleAuthStatus,
     type GoogleCalendarMeta,
     type ScheduleItem,
@@ -58,7 +58,37 @@ function markerColorForItem(item: ScheduleItem, idx: number) {
 }
 
 const SCHEDULE_CACHE_KEY = "dashboard.schedule.cache.v1"
+const SCHEDULE_TASKS_CACHE_KEY = "dashboard.schedule.tasks.cache.v1"
 let memoryScheduleCache: ScheduleItem[] | null = null
+let memoryScheduleTasksCache: GoogleTaskItem[] | null = null
+
+function loadCachedTasks(): GoogleTaskItem[] {
+    if (memoryScheduleTasksCache) return memoryScheduleTasksCache
+    if (typeof window === "undefined") return []
+    try {
+        const raw = localStorage.getItem(SCHEDULE_TASKS_CACHE_KEY)
+        if (raw) {
+            const parsed = JSON.parse(raw)
+            if (Array.isArray(parsed)) {
+                memoryScheduleTasksCache = parsed as GoogleTaskItem[]
+                return memoryScheduleTasksCache
+            }
+        }
+    } catch {
+        // ignore
+    }
+    return []
+}
+
+function saveCachedTasks(items: GoogleTaskItem[]) {
+    memoryScheduleTasksCache = items
+    if (typeof window === "undefined") return
+    try {
+        localStorage.setItem(SCHEDULE_TASKS_CACHE_KEY, JSON.stringify(items))
+    } catch {
+        // ignore
+    }
+}
 
 function loadCachedSchedule(): ScheduleItem[] {
     if (memoryScheduleCache) return memoryScheduleCache
@@ -131,6 +161,7 @@ function toTimeInputValue(d: Date) {
 export function ScheduleWidget() {
     const [now, setNow] = useState(() => new Date())
     const [items, setItems] = useState<ScheduleItem[]>(() => loadCachedSchedule())
+    const [tasks, setTasks] = useState<GoogleTaskItem[]>(() => loadCachedTasks())
     const [, setGoogleAuth] = useState<GoogleAuthStatus>(() => loadCachedGoogleAuth())
     const [calendars, setCalendars] = useState<GoogleCalendarMeta[]>([])
     const [modal, setModal] = useState<GoogleEventFormState | null>(null)
@@ -155,32 +186,42 @@ export function ScheduleWidget() {
     }, [])
 
     const loadAll = useCallback(async () => {
-        const [auth, icalItems] = await Promise.all([
-            fetchGoogleAuthStatus(),
-            fetchSchedule({ limit: 50 }),
-        ])
+        const auth = await fetchGoogleAuthStatus()
         setGoogleAuth((prev) => {
             if (JSON.stringify(prev) === JSON.stringify(auth)) return prev
             saveCachedGoogleAuth(auth)
             return auth
         })
 
-        let next: ScheduleItem[] = icalItems
+        let next: ScheduleItem[] = []
         if (auth.connected) {
-            const gcal = await fetchGoogleCalendarData()
+            const [gcal, tasksRes] = await Promise.all([
+                fetchGoogleCalendarData(),
+                fetch("/api/google/tasks", { cache: "no-store" })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .catch(() => null),
+            ])
             setCalendars((prev) =>
                 JSON.stringify(prev) === JSON.stringify(gcal.calendars) ? prev : gcal.calendars
             )
-            // Google 일정 + 중복되지 않는 iCal 일정 병합
-            const seen = new Set(gcal.events.map((e) => `${e.title}|${e.start.slice(0, 10)}`))
-            const filteredIcal = icalItems.filter(
-                (e) => !seen.has(`${e.title}|${e.start.slice(0, 10)}`)
-            )
-            next = [...gcal.events, ...filteredIcal].sort(
+            next = [...gcal.events].sort(
                 (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime()
             )
+            if (tasksRes && Array.isArray((tasksRes as { tasks?: GoogleTaskItem[] }).tasks)) {
+                const nextTasks = (tasksRes as { tasks: GoogleTaskItem[] }).tasks
+                setTasks((prev) => {
+                    if (JSON.stringify(prev) === JSON.stringify(nextTasks)) return prev
+                    saveCachedTasks(nextTasks)
+                    return nextTasks
+                })
+            }
         } else {
             setCalendars((prev) => (prev.length === 0 ? prev : []))
+            setTasks((prev) => {
+                if (prev.length === 0) return prev
+                saveCachedTasks([])
+                return []
+            })
         }
 
         setItems((prev) => {
@@ -286,15 +327,66 @@ export function ScheduleWidget() {
         }
     }
 
-    // 오늘 일정만
+    // 오늘 일정만 (여러 날에 걸친 일정 포함)
+    const todayKey = toDateInputValue(now)
     const upcoming = useMemo(() => {
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        const todayEnd = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate(),
+            23,
+            59,
+            59,
+            999
+        ).getTime()
+
         return items
             .filter((e) => {
-                const start = new Date(e.start)
-                return Number.isFinite(start.getTime()) && isSameDay(start, now)
+                const startDateObj = new Date(e.start)
+                if (!Number.isFinite(startDateObj.getTime())) return false
+
+                if (e.allDay) {
+                    const startDate = toDateInputValue(startDateObj)
+                    const endDateObj = e.end ? new Date(e.end) : null
+                    const endDate =
+                        endDateObj && Number.isFinite(endDateObj.getTime())
+                            ? toDateInputValue(endDateObj)
+                            : startDate
+                    return todayKey >= startDate && todayKey <= endDate
+                }
+
+                const start = startDateObj.getTime()
+                const end = e.end ? new Date(e.end).getTime() : NaN
+                if (Number.isFinite(end) && end > start) {
+                    return start <= todayEnd && end > todayStart
+                }
+                return start >= todayStart && start <= todayEnd
             })
             .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-    }, [items, now])
+    }, [items, now, todayKey])
+
+    const todayTasks = useMemo(() => {
+        return tasks.filter((t) => t.due && t.due.slice(0, 10) === todayKey)
+    }, [tasks, todayKey])
+
+    const toggleTodayTask = async (task: GoogleTaskItem) => {
+        const nextStatus: "completed" | "needsAction" =
+            task.status === "completed" ? "needsAction" : "completed"
+        setTasks((prev) =>
+            prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t))
+        )
+        const res = await fetch("/api/google/tasks", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                listId: task.listId,
+                taskId: task.id,
+                status: nextStatus,
+            }),
+        })
+        if (!res.ok) void loadAll()
+    }
 
     const day = pad2(now.getDate())
     const weekday = weekdayKorean(now)
@@ -341,12 +433,13 @@ export function ScheduleWidget() {
                         }`}
                     >
                         오늘 일정 {upcoming.length}건
+                        {todayTasks.length > 0 ? ` · 할 일 ${todayTasks.length}건` : ""}
                     </div>
                 </div>
 
                 {/* 우측 일정 리스트 */}
                 <div
-                    className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 no-scrollbar touch-pan-y select-none overscroll-x-none flex flex-col"
+                    className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-5 no-scrollbar touch-pan-y select-none overscroll-x-none flex flex-col"
                     data-disable-widget-swipe="true"
                     style={{
                         WebkitOverflowScrolling: "touch",
@@ -357,11 +450,11 @@ export function ScheduleWidget() {
                             "linear-gradient(to bottom, transparent 0px, black 24px, black calc(100% - 24px), transparent 100%)",
                     }}
                 >
-                    {upcoming.length === 0 ? (
+                    {upcoming.length === 0 && todayTasks.length === 0 ? (
                         <div
                             className={`w-full my-auto rounded-3xl py-16 px-8 text-center backdrop-blur-md ${
                                 isLight
-                                    ? "bg-white/55 ring-1 ring-black/8 shadow-[0_12px_40px_rgba(0,0,0,0.06)]"
+                                    ? "bg-white/55 ring-1 ring-black/8 shadow-[0_4px_14px_rgba(0,0,0,0.04)]"
                                     : "bg-white/[0.04] ring-1 ring-white/10"
                             }`}
                         >
@@ -383,7 +476,7 @@ export function ScheduleWidget() {
                                         onClick={() => editable && openEditModal(e)}
                                         className={`flex items-center justify-between gap-4 sm:gap-6 rounded-2xl sm:rounded-3xl px-5 sm:px-7 py-4 sm:py-5 backdrop-blur-md ${
                                             isLight
-                                                ? "bg-white/55 ring-1 ring-black/8 shadow-[0_8px_28px_rgba(0,0,0,0.05)]"
+                                                ? "bg-white/55 ring-1 ring-black/8 shadow-[0_4px_14px_rgba(0,0,0,0.04)]"
                                                 : "bg-white/[0.06] ring-1 ring-white/10"
                                         } ${
                                             editable
@@ -428,6 +521,95 @@ export function ScheduleWidget() {
                                             }`}
                                         >
                                             {eventTimeText(e)}
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                            {todayTasks.map((task) => {
+                                const done = task.status === "completed"
+                                return (
+                                    <div
+                                        key={`task-${task.id}`}
+                                        onClick={() => void toggleTodayTask(task)}
+                                        className={`flex items-center justify-between gap-4 sm:gap-6 rounded-2xl sm:rounded-3xl px-5 sm:px-7 py-4 sm:py-5 backdrop-blur-md cursor-pointer transition ${
+                                            isLight
+                                                ? "bg-sky-500/8 ring-1 ring-sky-500/20 hover:bg-sky-500/12"
+                                                : "bg-sky-400/10 ring-1 ring-sky-400/20 hover:bg-sky-400/15"
+                                        } ${done ? "opacity-55" : ""}`}
+                                    >
+                                        <div className="flex items-center gap-4 min-w-0">
+                                            <motion.div
+                                                whileTap={{ scale: 0.82 }}
+                                                className={`w-6 h-6 rounded-full shrink-0 flex items-center justify-center transition-colors duration-200 ${
+                                                    done
+                                                        ? "bg-sky-500 text-white"
+                                                        : isLight
+                                                          ? "ring-2 ring-sky-500/70"
+                                                          : "ring-2 ring-sky-300/70"
+                                                }`}
+                                            >
+                                                <motion.span
+                                                    initial={false}
+                                                    animate={{
+                                                        scale: done ? 1 : 0,
+                                                        opacity: done ? 1 : 0,
+                                                    }}
+                                                    transition={{
+                                                        type: "spring",
+                                                        stiffness: 520,
+                                                        damping: 26,
+                                                    }}
+                                                    className="flex items-center justify-center"
+                                                >
+                                                    <IoCheckmark className="text-sm" />
+                                                </motion.span>
+                                            </motion.div>
+                                            <div className="min-w-0">
+                                                <div
+                                                    className={`text-[clamp(1.05rem,1.9vw,1.65rem)] font-bold leading-snug truncate ${
+                                                        isLight ? "text-zinc-900" : "text-white"
+                                                    }`}
+                                                >
+                                                    <span className="relative inline-block max-w-full align-bottom">
+                                                        {task.title}
+                                                        <motion.span
+                                                            initial={false}
+                                                            animate={{
+                                                                scaleX: done ? 1 : 0,
+                                                                opacity: done ? 0.85 : 0,
+                                                            }}
+                                                            transition={{
+                                                                duration: 0.28,
+                                                                ease: [0.22, 1, 0.36, 1],
+                                                            }}
+                                                            style={{ originX: 0 }}
+                                                            className={`pointer-events-none absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[2px] rounded-full ${
+                                                                isLight
+                                                                    ? "bg-zinc-700"
+                                                                    : "bg-white/85"
+                                                            }`}
+                                                        />
+                                                    </span>
+                                                </div>
+                                                {task.notes ? (
+                                                    <div
+                                                        className={`text-xs sm:text-sm truncate mt-0.5 ${
+                                                            isLight
+                                                                ? "text-zinc-500"
+                                                                : "text-white/50"
+                                                        }`}
+                                                    >
+                                                        {task.notes}
+                                                    </div>
+                                                ) : null}
+                                            </div>
+                                        </div>
+                                        <div
+                                            className={`text-xs sm:text-sm font-bold whitespace-nowrap ${
+                                                isLight ? "text-sky-600" : "text-sky-300"
+                                            }`}
+                                        >
+                                            Tasks
                                         </div>
                                     </div>
                                 )

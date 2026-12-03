@@ -1,17 +1,29 @@
 import { useEffect, useState } from "react"
+import { LayoutGroup, motion } from "framer-motion"
 import { FaGoogle, FaSpotify } from "react-icons/fa6"
 import {
+    IoAdd,
     IoCheckmark,
     IoChevronForward,
     IoColorPaletteOutline,
     IoGridOutline,
     IoLanguageOutline,
     IoLocationOutline,
+    IoNewspaperOutline,
     IoSearch,
     IoSettingsOutline,
     IoTimeOutline,
     IoWarningOutline,
 } from "react-icons/io5"
+import { LuTrash2 } from "react-icons/lu"
+import {
+    addCustomRssFeed,
+    getActiveNewsFeedUrl,
+    getAllRssFeeds,
+    removeCustomRssFeed,
+    setActiveNewsFeedUrl,
+    type RssFeedPreset,
+} from "../utils/rss"
 import {
     CLOCK_BACKGROUNDS,
     CLOCK_STYLES,
@@ -75,7 +87,12 @@ export function SettingPanel({
     const [clockAppearance, setClockAppearanceState] = useState<ClockAppearance>(() =>
         getClockAppearance()
     )
-    const [activeTab, setActiveTab] = useState<"general" | "clock">("general")
+    const [activeTab, setActiveTab] = useState<"general" | "clock" | "news">("general")
+    const [rssFeeds, setRssFeeds] = useState<RssFeedPreset[]>(() => getAllRssFeeds())
+    const [activeRssUrl, setActiveRssUrl] = useState<string>(() => getActiveNewsFeedUrl())
+    const [rssNameInput, setRssNameInput] = useState("")
+    const [rssUrlInput, setRssUrlInput] = useState("")
+    const [rssInputError, setRssInputError] = useState<string | null>(null)
 
     useEffect(() => {
         const q = locationQuery.trim()
@@ -212,6 +229,7 @@ export function SettingPanel({
 
                     <div className="flex flex-col sm:flex-row gap-6 sm:gap-8 items-stretch">
                         {/* 좌측 iPadOS 스타일 사이드바 메뉴 */}
+                        <LayoutGroup id="setting-sidebar">
                         <nav
                             aria-label="설정 카테고리"
                             className="w-full sm:w-56 shrink-0 flex sm:flex-col gap-1.5 sm:border-r sm:border-white/[0.08] sm:pr-6"
@@ -223,6 +241,7 @@ export function SettingPanel({
                                 [
                                     { id: "general", label: "일반", Icon: IoSettingsOutline },
                                     { id: "clock", label: "시계 · 배경", Icon: IoTimeOutline },
+                                    { id: "news", label: "뉴스 RSS", Icon: IoNewspaperOutline },
                                 ] as const
                             ).map(({ id, label, Icon }) => {
                                 const active = activeTab === id
@@ -231,18 +250,31 @@ export function SettingPanel({
                                         key={id}
                                         type="button"
                                         onClick={() => setActiveTab(id)}
-                                        className={`flex-1 sm:flex-none flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition cursor-pointer outline-none ${
+                                        className={`relative flex-1 sm:flex-none flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition-colors cursor-pointer outline-none ${
                                             active
-                                                ? "bg-[#0A84FF] text-white shadow-sm"
+                                                ? "text-white"
                                                 : "text-white/70 hover:bg-white/[0.06] hover:text-white"
                                         }`}
                                     >
-                                        <Icon className="w-4 h-4 shrink-0" />
-                                        <span>{label}</span>
+                                        {active && (
+                                            <motion.span
+                                                layoutId="setting-sidebar-pill"
+                                                layoutDependency={activeTab}
+                                                transition={{
+                                                    type: "spring",
+                                                    stiffness: 460,
+                                                    damping: 36,
+                                                }}
+                                                className="absolute inset-0 rounded-xl bg-[#0A84FF] shadow-sm"
+                                            />
+                                        )}
+                                        <Icon className="relative z-10 w-4 h-4 shrink-0" />
+                                        <span className="relative z-10">{label}</span>
                                     </button>
                                 )
                             })}
                         </nav>
+                        </LayoutGroup>
 
                         {/* 우측 전체 폭 본문 */}
                         <div className="flex-1 min-w-0">
@@ -475,6 +507,140 @@ export function SettingPanel({
                                                 </button>
                                             </div>
                                         </div>
+                                </div>
+                            ) : activeTab === "news" ? (
+                                <div className="space-y-6">
+                                    <div>
+                                        <div className="text-[13px] font-medium text-white/45 px-3 pb-2">
+                                            뉴스 RSS 피드 선택
+                                        </div>
+                                        <div className="rounded-2xl bg-white/[0.06] divide-y divide-white/[0.07] overflow-hidden">
+                                            {rssFeeds.map((feed) => {
+                                                const selected = activeRssUrl === feed.url
+                                                return (
+                                                    <div
+                                                        key={feed.id}
+                                                        onClick={() => {
+                                                            setActiveRssUrl(feed.url)
+                                                            setActiveNewsFeedUrl(feed.url)
+                                                        }}
+                                                        className="flex items-center justify-between gap-3 px-4 py-3.5 cursor-pointer hover:bg-white/[0.04] transition"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <div className="text-[14px] font-medium text-white truncate">
+                                                                {feed.name}
+                                                            </div>
+                                                            <div className="text-[11px] text-white/45 truncate">
+                                                                {feed.url}
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-2 shrink-0">
+                                                            {feed.isCustom && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation()
+                                                                        removeCustomRssFeed(
+                                                                            feed.url
+                                                                        )
+                                                                        setRssFeeds(
+                                                                            getAllRssFeeds()
+                                                                        )
+                                                                        setActiveRssUrl(
+                                                                            getActiveNewsFeedUrl()
+                                                                        )
+                                                                    }}
+                                                                    className="p-1.5 rounded-lg text-white/40 hover:text-rose-400 hover:bg-rose-400/10 transition"
+                                                                    aria-label="커스텀 RSS 삭제"
+                                                                >
+                                                                    <LuTrash2 className="w-4 h-4" />
+                                                                </button>
+                                                            )}
+                                                            <span
+                                                                className={`w-5 h-5 rounded-full flex items-center justify-center transition ${
+                                                                    selected
+                                                                        ? "bg-[#0A84FF] text-white"
+                                                                        : "ring-1 ring-white/25"
+                                                                }`}
+                                                            >
+                                                                {selected && (
+                                                                    <IoCheckmark className="text-xs" />
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                )
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <div className="text-[13px] font-medium text-white/45 px-3 pb-2">
+                                            직접 RSS 추가
+                                        </div>
+                                        <div className="rounded-2xl bg-white/[0.06] p-4 space-y-3">
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                                <input
+                                                    type="text"
+                                                    value={rssNameInput}
+                                                    onChange={(e) =>
+                                                        setRssNameInput(e.target.value)
+                                                    }
+                                                    placeholder="이름 (예: 한겨레)"
+                                                    className="px-3.5 py-2.5 rounded-xl bg-black/30 text-sm text-white placeholder:text-white/35 outline-none"
+                                                />
+                                                <input
+                                                    type="url"
+                                                    value={rssUrlInput}
+                                                    onChange={(e) => {
+                                                        setRssUrlInput(e.target.value)
+                                                        setRssInputError(null)
+                                                    }}
+                                                    placeholder="RSS URL (https://...)"
+                                                    className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-black/30 text-sm text-white placeholder:text-white/35 outline-none"
+                                                />
+                                            </div>
+                                            {rssInputError && (
+                                                <div className="text-xs text-rose-400 px-1">
+                                                    {rssInputError}
+                                                </div>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const rawUrl = rssUrlInput.trim()
+                                                    try {
+                                                        const u = new URL(rawUrl)
+                                                        if (
+                                                            u.protocol !== "http:" &&
+                                                            u.protocol !== "https:"
+                                                        ) {
+                                                            setRssInputError(
+                                                                "http:// 또는 https:// URL을 입력하세요."
+                                                            )
+                                                            return
+                                                        }
+                                                    } catch {
+                                                        setRssInputError(
+                                                            "올바른 RSS URL을 입력하세요."
+                                                        )
+                                                        return
+                                                    }
+                                                    addCustomRssFeed(rssNameInput, rawUrl)
+                                                    setRssFeeds(getAllRssFeeds())
+                                                    setActiveRssUrl(rawUrl)
+                                                    setActiveNewsFeedUrl(rawUrl)
+                                                    setRssNameInput("")
+                                                    setRssUrlInput("")
+                                                    setRssInputError(null)
+                                                }}
+                                                className="w-full py-2.5 rounded-xl bg-white text-zinc-950 text-sm font-bold flex items-center justify-center gap-1.5 hover:bg-white/90 transition"
+                                            >
+                                                <IoAdd className="text-lg" />
+                                                RSS 추가 및 적용
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             ) : (
                                 <div className="space-y-6">

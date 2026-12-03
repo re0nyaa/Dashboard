@@ -1,0 +1,32 @@
+[
+    {
+        "provider": "SBS 뉴스 헤드라인",
+        "rss": "https://news.sbs.co.kr/news/headlineRssFeed.do?plink=RSSREADER",
+        "logo": "/sbs.svg"
+    },
+    {
+        "provider": "연합뉴스 주요뉴스",
+        "rss": "https://www.yna.co.kr/rss/news.xml",
+        "logo": ""
+    },
+    {
+        "provider": "JTBC 속보",
+        "rss": "https://fs.jtbc.co.kr/RSS/newsflash.xml",
+        "logo": ""
+    },
+    {
+        "provider": "매일경제 전체뉴스",
+        "rss": "https://www.mk.co.kr/rss/30000001/",
+        "logo": ""
+    },
+    {
+        "provider": "전자신문 IT/과학",
+        "rss": "https://rss.etnews.com/Section901.xml",
+        "logo": ""
+    },
+    {
+        "provider": "GeekNews",
+        "rss": "https://feeds.feedburner.com/geeknews-feed",
+        "logo": ""
+    }
+]
