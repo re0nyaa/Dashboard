@@ -65,18 +65,7 @@ const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
     "^KS11": "코스피",
     "^KQ11": "코스닥",
     "KRW=X": "원/달러 환율",
-    "^IXIC": "나스닥",
-    "^GSPC": "S&P 500",
-    "005930.KS": "삼성전자",
-    "000660.KS": "SK하이닉스",
-    "035420.KS": "NAVER",
-    "035720.KS": "카카오",
-    AAPL: "Apple",
-    NVDA: "NVIDIA",
-    TSLA: "Tesla",
-    MSFT: "Microsoft",
-    GOOGL: "Alphabet",
-    "BTC-USD": "Bitcoin",
+    "JPYKRW=X": "엔/원 환율",
 }
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"

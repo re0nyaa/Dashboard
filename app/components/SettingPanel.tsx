@@ -213,7 +213,7 @@ export function SettingPanel({
             <div
                 role="dialog"
                 aria-label="설정"
-                className="relative z-10 w-full max-h-[85svh] overflow-y-auto no-scrollbar rounded-t-[28px] bg-neutral-900/95 backdrop-blur-2xl border-t border-white/10 px-6 sm:px-12 pt-3 pb-10 text-white"
+                className="relative z-10 w-full h-[85svh] max-h-[85svh] flex flex-col overflow-hidden rounded-t-[28px] bg-neutral-900/95 backdrop-blur-2xl border-t border-white/10 px-6 sm:px-12 pt-3 pb-4 text-white"
                 style={{
                     transform: `translateY(${translatePercent}%)`,
                     transition: isDragging
@@ -221,13 +221,13 @@ export function SettingPanel({
                         : "transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
             >
-                <div className="w-full">
+                <div className="w-full flex-1 min-h-0 flex flex-col">
                     {/* 핸들 */}
-                    <div className="flex justify-center pb-5">
+                    <div className="flex justify-center pb-5 shrink-0">
                         <div className="w-10 h-1 rounded-full bg-white/20" />
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-6 sm:gap-8 items-stretch">
+                    <div className="flex-1 min-h-0 flex flex-col sm:flex-row gap-6 sm:gap-8 items-stretch">
                         {/* 좌측 iPadOS 스타일 사이드바 메뉴 */}
                         <LayoutGroup id="setting-sidebar">
                         <nav
@@ -276,8 +276,8 @@ export function SettingPanel({
                         </nav>
                         </LayoutGroup>
 
-                        {/* 우측 전체 폭 본문 */}
-                        <div className="flex-1 min-w-0">
+                        {/* 우측 전체 폭 본문 (독립 스크롤) */}
+                        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto no-scrollbar pb-6 pr-1">
                             {activeTab === "general" ? (
                                 <div className="space-y-6">
                                     {/* 계정 그룹 */}
@@ -586,7 +586,7 @@ export function SettingPanel({
                                                     onChange={(e) =>
                                                         setRssNameInput(e.target.value)
                                                     }
-                                                    placeholder="이름 (예: 한겨레)"
+                                                    placeholder="이름"
                                                     className="px-3.5 py-2.5 rounded-xl bg-black/30 text-sm text-white placeholder:text-white/35 outline-none"
                                                 />
                                                 <input
@@ -596,7 +596,7 @@ export function SettingPanel({
                                                         setRssUrlInput(e.target.value)
                                                         setRssInputError(null)
                                                     }}
-                                                    placeholder="RSS URL (https://...)"
+                                                    placeholder="RSS URL"
                                                     className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-black/30 text-sm text-white placeholder:text-white/35 outline-none"
                                                 />
                                             </div>

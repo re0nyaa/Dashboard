@@ -17,20 +17,11 @@ import type {
 } from "../routes/api.stocks"
 import { isLightClockAppearance, useClockAppearance } from "./Clock"
 
-const SYMBOLS_STORAGE_KEY = "dashboard.stocks.symbols.v1"
-const QUOTES_CACHE_KEY = "dashboard.stocks.cache.v1"
+const SYMBOLS_STORAGE_KEY = "dashboard.stocks.symbols.v2"
+const QUOTES_CACHE_KEY = "dashboard.stocks.cache.v2"
 let memoryQuotesCache: { quotes: StockQuoteItem[]; updatedAt: number | null } | null = null
 
-const DEFAULT_SYMBOLS = [
-    "^KS11",
-    "^KQ11",
-    "KRW=X",
-    "005930.KS",
-    "^IXIC",
-    "^GSPC",
-    "AAPL",
-    "NVDA",
-]
+const DEFAULT_SYMBOLS = ["JPYKRW=X"]
 
 function loadSymbols(): string[] {
     if (typeof window === "undefined") return DEFAULT_SYMBOLS
@@ -74,13 +65,15 @@ function loadCachedQuotes(): { quotes: StockQuoteItem[]; updatedAt: number | nul
 }
 
 function formatPrice(price: number, currency: string, symbol: string): string {
+    const isFx = symbol.endsWith("=X")
     const isKrw = currency === "KRW" || symbol.endsWith(".KS") || symbol.endsWith(".KQ")
     const isIndex = symbol.startsWith("^")
-    const digits = isKrw && !isIndex ? 0 : 2
+    const digits = isKrw && !isIndex && !isFx ? 0 : 2
     const formatted = price.toLocaleString("ko-KR", {
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
     })
+    if (isFx && currency === "KRW") return `₩${formatted}`
     if (symbol === "KRW=X") return `₩${formatted}`
     if (isKrw && !isIndex) return `₩${formatted}`
     if (currency === "USD" && !isIndex) return `$${formatted}`

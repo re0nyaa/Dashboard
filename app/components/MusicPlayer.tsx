@@ -134,14 +134,14 @@ function LiquidWaveOverlay({
             lastTs = now
 
             const targetAmp = isPlayingRef.current ? 1 : 0
-            ampRef.current += (targetAmp - ampRef.current) * Math.min(1, dt * 4)
+            ampRef.current += (targetAmp - ampRef.current) * Math.min(1, dt * 5.5)
 
             const widthPx = svgRef.current?.clientWidth ?? 0
             const widthGain = smootherstep(18, 120, widthPx)
             const effectiveAmp = ampRef.current * widthGain
 
             if (effectiveAmp > 0.004 && widthPx > 18) {
-                phase += dt * 0.9
+                phase += dt * 2.0
                 if (path1Ref.current) {
                     path1Ref.current.setAttribute(
                         "d",
@@ -545,6 +545,8 @@ export function MusicPlayer() {
         typeof window !== "undefined" ? loadSpotifyPlayerCache().contextUri : null
     )
     const seekCommittedPosRef = useRef<number | null>(null)
+    const forceSyncAfterSeekRef = useRef(false)
+    const lastSeekCommitAtRef = useRef(0)
     const seekStartXRef = useRef<number | null>(null)
     const seekStartYRef = useRef<number | null>(null)
     const seekStartTimeRef = useRef<number | null>(null)
@@ -843,11 +845,19 @@ export function MusicPlayer() {
                 isPlayingRef.current && progressSyncAtRef.current
                     ? progressBaseRef.current + (now - progressSyncAtRef.current)
                     : serverMs
-            const closeEnough = Math.abs(serverMs - predictedMs) <= 1200
+            const justSeeked = now - lastSeekCommitAtRef.current < 400
+            if (justSeeked && !forceSyncAfterSeekRef.current) {
+                return
+            }
+            const forceSnap = forceSyncAfterSeekRef.current
+            if (forceSnap) {
+                forceSyncAfterSeekRef.current = false
+            }
+            const closeEnough = Math.abs(serverMs - predictedMs) <= 350
             const nextBase =
-                trackChanged || !state.is_playing || !closeEnough
+                trackChanged || !state.is_playing || forceSnap || !closeEnough
                     ? serverMs
-                    : Math.max(serverMs, Math.floor(predictedMs))
+                    : Math.floor((serverMs + predictedMs) / 2)
             lastTrackIdRef.current = incomingTrackId
             setProgressBaseMs(nextBase)
             setProgressSyncAt(now)
@@ -966,14 +976,14 @@ export function MusicPlayer() {
             const success = await playPause(accessToken, !isPlaying)
             if (success) {
                 const now = Date.now()
-                if (isPlaying) {
-                    setProgressBaseMs(displayProgressMs)
-                    setProgressSyncAt(now)
-                } else {
-                    setProgressBaseMs(displayProgressMs)
-                    setProgressSyncAt(now)
-                }
+                setProgressBaseMs(displayProgressMs)
+                setProgressSyncAt(now)
                 setIsPlaying(!isPlaying)
+                saveSpotifyPlayerCache({
+                    isPlaying: !isPlaying,
+                    progressBaseMs: displayProgressMs,
+                    progressSyncAt: now,
+                })
             }
         } else {
             setIsPlaying(!isPlaying)
@@ -1408,10 +1418,18 @@ export function MusicPlayer() {
 
     const handleSeekCommit = async (posMs: number) => {
         if (!accessToken) return
+        const now = Date.now()
+        lastSeekCommitAtRef.current = now
+        saveSpotifyPlayerCache({ progressBaseMs: posMs, progressSyncAt: now })
         const ok = await seekToPosition(accessToken, posMs)
         if (!ok) {
             void loadCurrentTrack(accessToken)
+            return
         }
+        setTimeout(() => {
+            forceSyncAfterSeekRef.current = true
+            void loadCurrentTrack(accessToken)
+        }, 450)
     }
     if (!accessToken) {
         return (
